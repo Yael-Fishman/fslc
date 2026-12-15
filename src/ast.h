@@ -1,0 +1,153 @@
+#ifndef AST_H
+#define AST_H
+
+#include "lexer.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef enum {
+    VAL_INT,
+    VAL_BOOL
+} ValueType;
+
+typedef enum {
+    REG_RANGE,
+    REG_BOOL
+} RegKind;
+
+typedef struct Expr Expr;
+struct Expr {
+    enum {
+        EXPR_INT,
+        EXPR_BOOL,
+        EXPR_VAR,
+        EXPR_UNARY,
+        EXPR_BINARY
+    } kind;
+    int line;
+    ValueType inferred_type;
+    union {
+        int64_t int_val;
+        bool bool_val;
+        struct {
+            char *name;
+            int reg_idx; /* Resolved during semantic analysis (-1 before) */
+        } var;
+        struct {
+            TokenType op;
+            Expr *operand;
+        } unary;
+        struct {
+            TokenType op;
+            Expr *left;
+            Expr *right;
+        } binary;
+    } as;
+};
+
+typedef struct Stmt Stmt;
+struct Stmt {
+    enum {
+        STMT_ASSIGN,
+        STMT_IF,
+        STMT_BLOCK
+    } kind;
+    int line;
+    union {
+        struct {
+            char *target;
+            int reg_idx; /* Resolved during semantic analysis (-1 before) */
+            Expr *value;
+        } assign;
+        struct {
+            Expr *cond;
+            Stmt *then_br;
+            Stmt *else_br; /* NULL if no else branch */
+        } if_stmt;
+        struct {
+            Stmt **items;
+            size_t count;
+            size_t capacity;
+        } block;
+    } as;
+};
+
+typedef struct {
+    char *name;
+    RegKind kind;
+    int line;
+    int64_t low;
+    int64_t high;
+    int64_t init_val;
+    bool init_is_bool; /* Tracks whether initializer syntax was true/false vs int */
+} RegDecl;
+
+typedef struct {
+    char *letter_raw; /* Validated to be single 'a'..'z' in sema */
+    char letter;
+    int line;
+    Stmt *body;
+} HandlerDecl;
+
+typedef struct RunItem RunItem;
+struct RunItem {
+    enum {
+        RUN_STR,
+        RUN_REPEAT
+    } kind;
+    int line;
+    union {
+        char *str;
+        struct {
+            int64_t count;
+            RunItem **items;
+            size_t item_count;
+            size_t item_capacity;
+        } repeat;
+    } as;
+};
+
+typedef struct {
+    char *machine_name;
+    int machine_line;
+
+    RegDecl *regs;
+    size_t reg_count;
+    size_t reg_capacity;
+
+    HandlerDecl *handlers;
+    size_t handler_count;
+    size_t handler_capacity;
+    int handler_by_letter[26]; /* -1 if no handler for that letter */
+
+    bool has_run;
+    int run_line;
+    RunItem **run_items;
+    size_t run_item_count;
+    size_t run_item_capacity;
+} Program;
+
+void program_init(Program *prog);
+void program_free(Program *prog);
+
+Expr *expr_int(int64_t val, int line);
+Expr *expr_bool(bool val, int line);
+Expr *expr_var(const char *name, int line);
+Expr *expr_unary(TokenType op, Expr *operand, int line);
+Expr *expr_binary(TokenType op, Expr *left, Expr *right, int line);
+void expr_free(Expr *e);
+
+Stmt *stmt_assign(const char *target, Expr *value, int line);
+Stmt *stmt_if(Expr *cond, Stmt *then_br, Stmt *else_br, int line);
+Stmt *stmt_block(int line);
+void stmt_block_add(Stmt *block, Stmt *child);
+void stmt_free(Stmt *s);
+
+RunItem *run_item_str(const char *str, int line);
+void program_add_reg(Program *prog, RegDecl decl);
+void program_add_handler(Program *prog, HandlerDecl handler);
+void program_add_run_item(Program *prog, RunItem *item);
+
+#endif /* AST_H */

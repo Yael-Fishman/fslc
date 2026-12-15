@@ -1,0 +1,7 @@
+# Simple modulo-3 counter to verify end-to-end compilation and simulation.
+machine counter
+reg x : 0..2 = 0
+on a {
+    x = x + 1
+}
+run "aaaa"
