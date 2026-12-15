@@ -1,0 +1,23 @@
+# Compiled binaries and build artifacts
+fslc
+test_fslc
+*.o
+*.d
+*.out
+*.dSYM/
+
+# Cloned simulator (kept separate from compiler repo)
+fsm/
+
+# Generated compiler outputs & diagrams
+*.fsm
+*.inputs
+*.map
+*.dot
+*.png
+
+# Editor / OS clutter
+.DS_Store
+.vscode/
+*.swp
+*~
