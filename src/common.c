@@ -110,21 +110,21 @@ bool checked_sub_i64(int64_t a, int64_t b, int64_t *out) {
 
 int64_t wrap_range(int64_t val, int64_t low, int64_t high) {
     /*
-     * Compute span = high - low + 1 safely using uint64_t so large ranges
-     * do not overflow signed int64_t.
+     * Compute span and offsets using uint64_t before subtraction so extreme
+     * int64_t operands (e.g. INT64_MIN) cannot cause signed overflow.
      */
-    uint64_t span = (uint64_t)(high - low) + 1ULL;
     if (val >= low && val <= high) {
         return val;
     }
-    int64_t offset;
+    uint64_t span = (uint64_t)high - (uint64_t)low + 1ULL;
+    uint64_t offset;
     if (val >= low) {
-        uint64_t diff = (uint64_t)(val - low);
-        offset = (int64_t)(diff % span);
+        uint64_t diff = (uint64_t)val - (uint64_t)low;
+        offset = diff % span;
     } else {
-        uint64_t diff = (uint64_t)(low - val);
+        uint64_t diff = (uint64_t)low - (uint64_t)val;
         uint64_t rem = diff % span;
-        offset = rem == 0 ? 0 : (int64_t)(span - rem);
+        offset = rem == 0 ? 0ULL : (span - rem);
     }
-    return low + offset;
+    return (int64_t)((uint64_t)low + offset);
 }

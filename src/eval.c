@@ -32,27 +32,73 @@ bool eval_expr(const Program *prog, const Expr *e, const int64_t *regs, int64_t 
             return false;
         }
         case EXPR_BINARY: {
+            TokenType op = e->as.binary.op;
             int64_t lhs = 0;
             int64_t rhs = 0;
-            if (!eval_expr(prog, e->as.binary.left, regs, &lhs) ||
-                !eval_expr(prog, e->as.binary.right, regs, &rhs)) {
+
+            if (!eval_expr(prog, e->as.binary.left, regs, &lhs)) {
                 return false;
             }
-            if (e->as.binary.op == TOK_PLUS) {
-                if (!checked_add_i64(lhs, rhs, out_val)) {
-                    fsl_error(e->line, "integer overflow in '+'");
+            if (op == TOK_AND) {
+                if (lhs == 0) {
+                    *out_val = 0;
+                    return true;
+                }
+                if (!eval_expr(prog, e->as.binary.right, regs, &rhs)) {
                     return false;
                 }
+                *out_val = rhs != 0 ? 1 : 0;
                 return true;
             }
-            if (e->as.binary.op == TOK_MINUS) {
-                if (!checked_sub_i64(lhs, rhs, out_val)) {
-                    fsl_error(e->line, "integer overflow in '-'");
+            if (op == TOK_OR) {
+                if (lhs != 0) {
+                    *out_val = 1;
+                    return true;
+                }
+                if (!eval_expr(prog, e->as.binary.right, regs, &rhs)) {
                     return false;
                 }
+                *out_val = rhs != 0 ? 1 : 0;
                 return true;
             }
-            return false;
+
+            if (!eval_expr(prog, e->as.binary.right, regs, &rhs)) {
+                return false;
+            }
+            switch (op) {
+                case TOK_PLUS:
+                    if (!checked_add_i64(lhs, rhs, out_val)) {
+                        fsl_error(e->line, "integer overflow in '+'");
+                        return false;
+                    }
+                    return true;
+                case TOK_MINUS:
+                    if (!checked_sub_i64(lhs, rhs, out_val)) {
+                        fsl_error(e->line, "integer overflow in '-'");
+                        return false;
+                    }
+                    return true;
+                case TOK_EQ:
+                    *out_val = lhs == rhs ? 1 : 0;
+                    return true;
+                case TOK_NEQ:
+                    *out_val = lhs != rhs ? 1 : 0;
+                    return true;
+                case TOK_LT:
+                    *out_val = lhs < rhs ? 1 : 0;
+                    return true;
+                case TOK_LE:
+                    *out_val = lhs <= rhs ? 1 : 0;
+                    return true;
+                case TOK_GT:
+                    *out_val = lhs > rhs ? 1 : 0;
+                    return true;
+                case TOK_GE:
+                    *out_val = lhs >= rhs ? 1 : 0;
+                    return true;
+                default:
+                    return false;
+            }
         }
     }
     return false;

@@ -51,21 +51,51 @@ static bool check_expr(const Program *prog, Expr *e) {
                 return true;
             }
             return false;
-        case EXPR_BINARY:
-            if (!check_expr(prog, e->as.binary.left) ||
-                !check_expr(prog, e->as.binary.right)) {
+        case EXPR_BINARY: {
+            Expr *lhs = e->as.binary.left;
+            Expr *rhs = e->as.binary.right;
+            if (!check_expr(prog, lhs) || !check_expr(prog, rhs)) {
                 return false;
             }
-            if (e->as.binary.op == TOK_PLUS || e->as.binary.op == TOK_MINUS) {
-                if (e->as.binary.left->inferred_type != VAL_INT ||
-                    e->as.binary.right->inferred_type != VAL_INT) {
-                    fsl_error(e->line, "arithmetic operator requires integer operands");
+            switch (e->as.binary.op) {
+                case TOK_PLUS:
+                case TOK_MINUS:
+                    if (lhs->inferred_type != VAL_INT || rhs->inferred_type != VAL_INT) {
+                        fsl_error(e->line, "arithmetic operator requires integer operands");
+                        return false;
+                    }
+                    e->inferred_type = VAL_INT;
+                    return true;
+                case TOK_LT:
+                case TOK_LE:
+                case TOK_GT:
+                case TOK_GE:
+                    if (lhs->inferred_type != VAL_INT || rhs->inferred_type != VAL_INT) {
+                        fsl_error(e->line, "comparison operator requires integer operands");
+                        return false;
+                    }
+                    e->inferred_type = VAL_BOOL;
+                    return true;
+                case TOK_EQ:
+                case TOK_NEQ:
+                    if (lhs->inferred_type != rhs->inferred_type) {
+                        fsl_error(e->line, "equality operands must have matching types");
+                        return false;
+                    }
+                    e->inferred_type = VAL_BOOL;
+                    return true;
+                case TOK_AND:
+                case TOK_OR:
+                    if (lhs->inferred_type != VAL_BOOL || rhs->inferred_type != VAL_BOOL) {
+                        fsl_error(e->line, "logical operator requires boolean operands");
+                        return false;
+                    }
+                    e->inferred_type = VAL_BOOL;
+                    return true;
+                default:
                     return false;
-                }
-                e->inferred_type = VAL_INT;
-                return true;
             }
-            return false;
+        }
     }
     return false;
 }
@@ -144,7 +174,13 @@ bool analyze_program(Program *prog) {
                 return false;
             }
         }
-        if (r->kind == REG_RANGE) {
+        if (r->kind == REG_BOOL) {
+            if (!r->init_is_bool) {
+                fsl_error(r->line, "cannot initialize bool register '%s' with numeric value",
+                          r->name);
+                return false;
+            }
+        } else if (r->kind == REG_RANGE) {
             if (r->init_is_bool) {
                 fsl_error(r->line, "cannot initialize numeric register '%s' with boolean value",
                           r->name);

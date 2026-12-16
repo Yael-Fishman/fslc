@@ -133,29 +133,107 @@ static Expr *parse_unary(Parser *p) {
     return parse_primary(p);
 }
 
-static Expr *parse_additive(Parser *p) {
-    Expr *left = parse_unary(p);
+static Expr *parse_binary_level(Parser *p, Expr *(*sub)(Parser *),
+                                const TokenType *ops, size_t op_count,
+                                bool allow_nl_after_op) {
+    Expr *left = sub(p);
     if (!left) {
         return NULL;
     }
-    while (at(p, TOK_PLUS) || at(p, TOK_MINUS)) {
-        const Token *op = advance(p);
-        Expr *right = parse_unary(p);
+    for (;;) {
+        const Token *matched_op = NULL;
+        for (size_t i = 0; i < op_count; i++) {
+            if (at(p, ops[i])) {
+                matched_op = advance(p);
+                break;
+            }
+        }
+        if (!matched_op) {
+            break;
+        }
+        if (allow_nl_after_op) {
+            skip_newlines(p);
+        }
+        Expr *right = sub(p);
         if (!right) {
             expr_free(left);
             return NULL;
         }
-        left = expr_binary(op->type, left, right, op->line);
+        left = expr_binary(matched_op->type, left, right, matched_op->line);
     }
     return left;
 }
 
+static Expr *parse_additive(Parser *p) {
+    static const TokenType ops[] = {TOK_PLUS, TOK_MINUS};
+    return parse_binary_level(p, parse_unary, ops, 2, false);
+}
+
+static Expr *parse_comparison(Parser *p) {
+    static const TokenType ops[] = {TOK_LT, TOK_LE, TOK_GT, TOK_GE};
+    return parse_binary_level(p, parse_additive, ops, 4, false);
+}
+
+static Expr *parse_equality(Parser *p) {
+    static const TokenType ops[] = {TOK_EQ, TOK_NEQ};
+    return parse_binary_level(p, parse_comparison, ops, 2, false);
+}
+
+static Expr *parse_and(Parser *p) {
+    static const TokenType ops[] = {TOK_AND};
+    return parse_binary_level(p, parse_equality, ops, 1, true);
+}
+
+static Expr *parse_or(Parser *p) {
+    static const TokenType ops[] = {TOK_OR};
+    return parse_binary_level(p, parse_and, ops, 1, true);
+}
+
 static Expr *parse_expr(Parser *p) {
-    return parse_additive(p);
+    return parse_or(p);
+}
+
+static Stmt *parse_block(Parser *p);
+static Stmt *parse_stmt(Parser *p);
+
+static Stmt *parse_if_stmt(Parser *p) {
+    const Token *kw = advance(p); /* 'if' */
+    Expr *cond = parse_expr(p);
+    if (!cond) {
+        return NULL;
+    }
+    skip_newlines(p);
+    Stmt *then_br = parse_block(p);
+    if (!then_br) {
+        expr_free(cond);
+        return NULL;
+    }
+
+    Stmt *else_br = NULL;
+    if (peek_past_newlines(p) == TOK_ELSE) {
+        skip_newlines(p);
+        advance(p); /* 'else' */
+        skip_newlines(p);
+        if (at(p, TOK_IF)) {
+            else_br = parse_if_stmt(p);
+        } else {
+            else_br = parse_block(p);
+        }
+        if (!else_br) {
+            expr_free(cond);
+            stmt_free(then_br);
+            return NULL;
+        }
+    }
+
+    return stmt_if(cond, then_br, else_br, kw->line);
 }
 
 static Stmt *parse_stmt(Parser *p) {
     const Token *t = cur(p);
+    if (at(p, TOK_IF)) {
+        return parse_if_stmt(p);
+    }
     if (at(p, TOK_IDENT)) {
         advance(p);
         char *target = fsl_strndup(t->start, t->length);
@@ -215,6 +293,31 @@ static Stmt *parse_block(Parser *p) {
     return block;
 }
 
+static bool parse_reg_init(Parser *p, RegDecl *decl) {
+    bool neg = match_tok(p, TOK_MINUS);
+    if (at(p, TOK_INT)) {
+        const Token *tok = advance(p);
+        decl->init_val = neg ? -tok->int_val : tok->int_val;
+        decl->init_is_bool = false;
+        return true;
+    }
+    if (!neg && (at(p, TOK_TRUE) || at(p, TOK_FALSE))) {
+        bool b = at(p, TOK_TRUE);
+        advance(p);
+        decl->init_val = b ? 1 : 0;
+        decl->init_is_bool = true;
+        return true;
+    }
+
+    const Token *t = cur(p);
+    fsl_error(t->line,
+              neg ? "expected integer after '-' (got %s)"
+                  : "expected initial value (got %s)",
+              token_type_name(t->type));
+    p->had_error = true;
+    return false;
+}
+
 static bool parse_reg_decl(Parser *p, Program *prog) {
     const Token *kw = advance(p); /* 'reg' */
     const Token *name_tok = cur(p);
@@ -233,22 +336,9 @@ static bool parse_reg_decl(Parser *p, Program *prog) {
         decl.kind = REG_BOOL;
         decl.low = 0;
         decl.high = 1;
-        if (!expect(p, TOK_ASSIGN, "expected '=' after 'bool'")) {
+        if (!expect(p, TOK_ASSIGN, "expected '=' after 'bool'") ||
+            !parse_reg_init(p, &decl)) {
             free(decl.name);
-            return false;
-        }
-        if (match_tok(p, TOK_TRUE)) {
-            decl.init_val = 1;
-            decl.init_is_bool = true;
-        } else if (match_tok(p, TOK_FALSE)) {
-            decl.init_val = 0;
-            decl.init_is_bool = true;
-        } else {
-            const Token *t = cur(p);
-            fsl_error(t->line, "expected 'true' or 'false' for bool register (got %s)",
-                      token_type_name(t->type));
-            free(decl.name);
-            p->had_error = true;
             return false;
         }
     } else if (at(p, TOK_INT)) {
@@ -262,32 +352,14 @@ static bool parse_reg_decl(Parser *p, Program *prog) {
             free(decl.name);
             return false;
         }
-        if (!expect(p, TOK_ASSIGN, "expected '=' after register range")) {
+        if (!expect(p, TOK_ASSIGN, "expected '=' after register range") ||
+            !parse_reg_init(p, &decl)) {
             free(decl.name);
             return false;
         }
-        bool neg = match_tok(p, TOK_MINUS);
-        const Token *init_tok = cur(p);
-        if (match_tok(p, TOK_INT)) {
-            decl.kind = REG_RANGE;
-            decl.low = low_tok->int_val;
-            decl.high = high_tok->int_val;
-            decl.init_val = neg ? -init_tok->int_val : init_tok->int_val;
-            decl.init_is_bool = false;
-        } else if (!neg && (at(p, TOK_TRUE) || at(p, TOK_FALSE))) {
-            advance(p);
-            decl.kind = REG_RANGE;
-            decl.low = low_tok->int_val;
-            decl.high = high_tok->int_val;
-            decl.init_is_bool = true; /* Caught as type mismatch in sema */
-        } else {
-            const Token *t = cur(p);
-            fsl_error(t->line, "expected integer initial value (got %s)",
-                      token_type_name(t->type));
-            free(decl.name);
-            p->had_error = true;
-            return false;
-        }
+        decl.kind = REG_RANGE;
+        decl.low = low_tok->int_val;
+        decl.high = high_tok->int_val;
     } else {
         const Token *t = cur(p);
         fsl_error(t->line, "expected register range or 'bool' after ':' (got %s)",
