@@ -14,6 +14,7 @@ LIB_SRCS = \
 	$(SRC_DIR)/sema.c \
 	$(SRC_DIR)/eval.c \
 	$(SRC_DIR)/machine.c \
+	$(SRC_DIR)/sim.c \
 	$(SRC_DIR)/emit.c
 
 LIB_OBJS = $(LIB_SRCS:.c=.o)

@@ -23,9 +23,13 @@ void program_init(Program *prog) {
     prog->run_items = NULL;
     prog->run_item_count = 0;
     prog->run_item_capacity = 0;
+
+    prog->asserts = NULL;
+    prog->assert_count = 0;
+    prog->assert_capacity = 0;
 }
 
-static void run_item_free(RunItem *item) {
+void run_item_free(RunItem *item) {
     if (!item) {
         return;
     }
@@ -58,6 +62,11 @@ void program_free(Program *prog) {
         run_item_free(prog->run_items[i]);
     }
     free(prog->run_items);
+
+    for (size_t i = 0; i < prog->assert_count; i++) {
+        expr_free(prog->asserts[i].expr);
+    }
+    free(prog->asserts);
 
     program_init(prog);
 }
@@ -196,6 +205,23 @@ RunItem *run_item_str(const char *str, int line) {
     return item;
 }
 
+RunItem *run_item_repeat(int64_t count, int line) {
+    RunItem *item = xcalloc(1, sizeof(RunItem));
+    item->kind = RUN_REPEAT;
+    item->line = line;
+    item->as.repeat.count = count;
+    return item;
+}
+
+void run_item_repeat_add(RunItem *rep, RunItem *child) {
+    if (rep->as.repeat.item_count == rep->as.repeat.item_capacity) {
+        size_t cap = rep->as.repeat.item_capacity == 0 ? 4 : rep->as.repeat.item_capacity * 2;
+        rep->as.repeat.item_capacity = cap;
+        rep->as.repeat.items = xrealloc(rep->as.repeat.items, cap * sizeof(RunItem *));
+    }
+    rep->as.repeat.items[rep->as.repeat.item_count++] = child;
+}
+
 void program_add_reg(Program *prog, RegDecl decl) {
     if (prog->reg_count == prog->reg_capacity) {
         size_t cap = prog->reg_capacity == 0 ? 8 : prog->reg_capacity * 2;
@@ -221,4 +247,13 @@ void program_add_run_item(Program *prog, RunItem *item) {
         prog->run_items = xrealloc(prog->run_items, cap * sizeof(RunItem *));
     }
     prog->run_items[prog->run_item_count++] = item;
+}
+
+void program_add_assert(Program *prog, AssertDecl decl) {
+    if (prog->assert_count == prog->assert_capacity) {
+        size_t cap = prog->assert_capacity == 0 ? 4 : prog->assert_capacity * 2;
+        prog->assert_capacity = cap;
+        prog->asserts = xrealloc(prog->asserts, cap * sizeof(AssertDecl));
+    }
+    prog->asserts[prog->assert_count++] = decl;
 }

@@ -91,6 +91,17 @@ typedef struct {
     Stmt *body;
 } HandlerDecl;
 
+typedef enum {
+    ASSERT_FINAL,
+    ASSERT_ALWAYS
+} AssertKind;
+
+typedef struct {
+    AssertKind kind;
+    Expr *expr;
+    int line;
+} AssertDecl;
+
 typedef struct RunItem RunItem;
 struct RunItem {
     enum {
@@ -127,6 +138,10 @@ typedef struct {
     RunItem **run_items;
     size_t run_item_count;
     size_t run_item_capacity;
+
+    AssertDecl *asserts;
+    size_t assert_count;
+    size_t assert_capacity;
 } Program;
 
 void program_init(Program *prog);
@@ -146,8 +161,12 @@ void stmt_block_add(Stmt *block, Stmt *child);
 void stmt_free(Stmt *s);
 
 RunItem *run_item_str(const char *str, int line);
+RunItem *run_item_repeat(int64_t count, int line);
+void run_item_repeat_add(RunItem *rep, RunItem *child);
+void run_item_free(RunItem *item);
 void program_add_reg(Program *prog, RegDecl decl);
 void program_add_handler(Program *prog, HandlerDecl handler);
 void program_add_run_item(Program *prog, RunItem *item);
+void program_add_assert(Program *prog, AssertDecl decl);
 
 #endif /* AST_H */

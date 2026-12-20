@@ -1,0 +1,118 @@
+#include "sim.h"
+#include "common.h"
+#include "eval.h"
+
+#include <string.h>
+
+#define MAX_EXPANDED_INPUTS 1000000
+
+static bool calc_item_len(const RunItem *item, size_t *out_len) {
+    if (item->kind == RUN_STR) {
+        *out_len = strlen(item->as.str);
+        return true;
+    }
+    size_t body_len = 0;
+    for (size_t i = 0; i < item->as.repeat.item_count; i++) {
+        size_t part = 0;
+        if (!calc_item_len(item->as.repeat.items[i], &part)) {
+            return false;
+        }
+        if (part > MAX_EXPANDED_INPUTS - body_len) {
+            fsl_error(item->line, "expanded run sequence exceeds limit of %d inputs",
+                      MAX_EXPANDED_INPUTS);
+            return false;
+        }
+        body_len += part;
+    }
+    uint64_t count = (uint64_t)item->as.repeat.count;
+    if (body_len == 0 || count == 0) {
+        *out_len = 0;
+        return true;
+    }
+    if (count > (uint64_t)MAX_EXPANDED_INPUTS / (uint64_t)body_len) {
+        fsl_error(item->line, "expanded run sequence exceeds limit of %d inputs",
+                  MAX_EXPANDED_INPUTS);
+        return false;
+    }
+    *out_len = (size_t)(count * (uint64_t)body_len);
+    return true;
+}
+
+static void write_item(const RunItem *item, char **cursor) {
+    if (item->kind == RUN_STR) {
+        size_t len = strlen(item->as.str);
+        memcpy(*cursor, item->as.str, len);
+        *cursor += len;
+        return;
+    }
+    for (int64_t r = 0; r < item->as.repeat.count; r++) {
+        for (size_t i = 0; i < item->as.repeat.item_count; i++) {
+            write_item(item->as.repeat.items[i], cursor);
+        }
+    }
+}
+
+bool expand_run_inputs(const Program *prog, char **out_inputs) {
+    size_t total_len = 0;
+    for (size_t i = 0; i < prog->run_item_count; i++) {
+        size_t part = 0;
+        if (!calc_item_len(prog->run_items[i], &part)) {
+            return false;
+        }
+        if (part > MAX_EXPANDED_INPUTS - total_len) {
+            fsl_error(prog->run_items[i]->line,
+                      "expanded run sequence exceeds limit of %d inputs",
+                      MAX_EXPANDED_INPUTS);
+            return false;
+        }
+        total_len += part;
+    }
+
+    char *buf = xmalloc(total_len + 1);
+    char *cursor = buf;
+    for (size_t i = 0; i < prog->run_item_count; i++) {
+        write_item(prog->run_items[i], &cursor);
+    }
+    *cursor = '\0';
+
+    *out_inputs = buf;
+    return true;
+}
+
+static int find_letter_index(const FsmMachine *m, char ch) {
+    for (size_t i = 0; i < m->letter_count; i++) {
+        if (m->alphabet[i] == ch) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+bool sim_run_and_verify(const Program *prog, const FsmMachine *m, const char *inputs) {
+    size_t state = 0;
+    for (const char *p = inputs; *p != '\0'; p++) {
+        int a_idx = find_letter_index(m, *p);
+        if (a_idx < 0) {
+            fsl_error(prog->run_line, "input '%c' has no transition in machine", *p);
+            return false;
+        }
+        state = (size_t)m->transitions[state * m->letter_count + (size_t)a_idx];
+    }
+
+    for (size_t i = 0; i < prog->assert_count; i++) {
+        const AssertDecl *a = &prog->asserts[i];
+        if (a->kind != ASSERT_FINAL) {
+            continue;
+        }
+        int64_t val = 0;
+        if (!eval_expr(prog, a->expr, m->states[state].reg_vals, &val)) {
+            return false;
+        }
+        if (val == 0) {
+            fsl_error(a->line, "assert final failed (machine ended in state %zu)", state);
+            return false;
+        }
+    }
+
+    return true;
+}

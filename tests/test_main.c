@@ -5,6 +5,7 @@
 #include "../src/machine.h"
 #include "../src/parser.h"
 #include "../src/sema.h"
+#include "../src/sim.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -267,12 +268,105 @@ static void test_sema_and_syntax_rejections(void) {
         "machine bad\nreg x : 0..1 = 0\non a { else { x = 1 } }\n",
         "machine bad\nreg x : 0..1 = 0\non a { x = 1 + }\n",
         "machine bad\nreg x : 0..1 = 0\non a { x = 1 x = 2 }\n",
+        "machine bad\nreg x : 0..1 = 0\nassert final x == 0\n",
+        "machine bad\nreg x : 0..1 = 0\nrun \"a\"\nassert final x + 1\n",
+        "machine bad\nreg x : 0..1 = 0\nrun repeat -1 { \"a\" }\n",
+        "machine bad\nreg x : 0..1 = 0\nrun repeat 2 { }\n",
     };
 
     size_t n = sizeof(cases) / sizeof(cases[0]);
     for (size_t i = 0; i < n; i++) {
         ASSERT_TRUE(!compile_src(cases[i], &prog, &m), "invalid program rejected");
     }
+}
+
+static void test_nested_repeat_and_assert_final(void) {
+    /* Spec example: "c" repeat 2 { "cp" } "p" -> "ccpcpp" */
+    const char *spec_run =
+        "machine rep_test\n"
+        "reg count : 0..5 = 0\n"
+        "on c { count = count + 1 }\n"
+        "on p { count = count + 1 }\n"
+        "run \"c\" repeat 2 { \"cp\" } \"p\"\n"
+        "assert final count == 0\n";
+
+    Program prog;
+    FsmMachine m;
+    ASSERT_TRUE(compile_src(spec_run, &prog, &m), "compile spec repeat test");
+    char *inputs = NULL;
+    ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand spec repeat");
+    ASSERT_TRUE(strcmp(inputs, "ccpcpp") == 0, "expanded run equals ccpcpp");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs), "6 steps mod 6 ends with count == 0");
+    free(inputs);
+    machine_free(&m);
+    program_free(&prog);
+
+    /* Nested repeat, repeat 0, and failing assert */
+    const char *nested_src =
+        "machine nested\n"
+        "reg a_cnt : 0..2 = 0\n"
+        "reg b_cnt : 0..6 = 0\n"
+        "on a { a_cnt = a_cnt + 1 }\n"
+        "on b { b_cnt = b_cnt + 1 }\n"
+        "run repeat 2 { \"a\" repeat 3 { \"b\" } } repeat 0 { \"z\" }\n"
+        "assert final a_cnt == 2 && b_cnt == 6\n";
+    ASSERT_TRUE(compile_src(nested_src, &prog, &m), "compile nested repeat");
+    ASSERT_TRUE(m.letter_count == 3 && m.alphabet[2] == 'z',
+                "repeat 0 { \"z\" } still includes 'z' in alphabet");
+    ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand nested repeat");
+    ASSERT_TRUE(strcmp(inputs, "abbbabbb") == 0, "nested repeat expands to abbbabbb");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs), "assert final passes on abbbabbb");
+    free(inputs);
+    machine_free(&m);
+    program_free(&prog);
+
+    const char *fail_assert_src =
+        "machine fail_assert\n"
+        "reg x : 0..5 = 0\n"
+        "on a { x = x + 1 }\n"
+        "run \"aa\"\n"
+        "assert final x == 3\n";
+    ASSERT_TRUE(compile_src(fail_assert_src, &prog, &m), "compile fail_assert");
+    ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand fail_assert");
+    ASSERT_TRUE(!sim_run_and_verify(&prog, &m, inputs), "assert final detects false outcome");
+    free(inputs);
+    machine_free(&m);
+    program_free(&prog);
+
+    /* Runaway repeat must fail cleanly without OOM. */
+    const char *huge_repeat =
+        "machine huge\n"
+        "reg x : 0..1 = 0\n"
+        "on a { x = 1 }\n"
+        "run repeat 1000000 { repeat 1000000 { \"a\" } }\n";
+    ASSERT_TRUE(compile_src(huge_repeat, &prog, &m), "compile huge repeat");
+    ASSERT_TRUE(!expand_run_inputs(&prog, &inputs), "reject runaway repeat length");
+    machine_free(&m);
+    program_free(&prog);
+
+    /* Empty machine (no regs, no handlers, no run) and empty run with assert final. */
+    const char *empty_src = "machine empty\n";
+    ASSERT_TRUE(compile_src(empty_src, &prog, &m), "compile empty machine");
+    ASSERT_TRUE(m.state_count == 1 && m.letter_count == 0, "empty machine has 1 state, 0 letters");
+    ASSERT_TRUE(expand_run_inputs(&prog, &inputs) && inputs[0] == '\0', "empty run is \"\"");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs), "empty sim succeeds");
+    free(inputs);
+    machine_free(&m);
+    program_free(&prog);
+
+    const char *multi_assert_fail =
+        "machine multi\n"
+        "reg x : 0..2 = 0\n"
+        "on a { x = x + 1 }\n"
+        "run \"\"\n"
+        "assert final x == 0\n"
+        "assert final x == 1\n";
+    ASSERT_TRUE(compile_src(multi_assert_fail, &prog, &m), "compile multi assert");
+    ASSERT_TRUE(expand_run_inputs(&prog, &inputs) && inputs[0] == '\0', "empty run expands to \"\"");
+    ASSERT_TRUE(!sim_run_and_verify(&prog, &m, inputs), "second failing assert caught on state 0");
+    free(inputs);
+    machine_free(&m);
+    program_free(&prog);
 }
 
 int main(void) {
@@ -282,6 +376,7 @@ int main(void) {
     test_bfs_turnstile_and_self_loops();
     test_transition_limit_100_vs_101();
     test_sema_and_syntax_rejections();
+    test_nested_repeat_and_assert_final();
 
     printf("Unit tests: %d checks, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

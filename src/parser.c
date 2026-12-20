@@ -393,6 +393,69 @@ static bool parse_handler(Parser *p, Program *prog) {
     return expect_sep_or_eof(p);
 }
 
+static bool is_run_item_start(TokenType type) {
+    return type == TOK_STRING || type == TOK_REPEAT;
+}
+
+static RunItem *parse_run_item(Parser *p) {
+    if (at(p, TOK_STRING)) {
+        const Token *str_tok = advance(p);
+        char *str = fsl_strndup(str_tok->start, str_tok->length);
+        RunItem *item = run_item_str(str, str_tok->line);
+        free(str);
+        return item;
+    }
+
+    if (at(p, TOK_REPEAT)) {
+        const Token *kw = advance(p);
+        bool neg = match_tok(p, TOK_MINUS);
+        const Token *cnt_tok = cur(p);
+        if (!expect(p, TOK_INT, "expected repeat count integer after 'repeat'")) {
+            return NULL;
+        }
+        int64_t count = neg ? -cnt_tok->int_val : cnt_tok->int_val;
+
+        skip_newlines(p);
+        if (!expect(p, TOK_LBRACE, "expected '{' after repeat count")) {
+            return NULL;
+        }
+
+        RunItem *rep = run_item_repeat(count, kw->line);
+        skip_newlines(p);
+        if (!is_run_item_start(cur(p)->type)) {
+            const Token *t = cur(p);
+            fsl_error(t->line, "expected string or 'repeat' inside repeat block (got %s)",
+                      token_type_name(t->type));
+            p->had_error = true;
+            run_item_free(rep);
+            return NULL;
+        }
+
+        while (is_run_item_start(peek_past_newlines(p))) {
+            skip_newlines(p);
+            RunItem *child = parse_run_item(p);
+            if (!child) {
+                run_item_free(rep);
+                return NULL;
+            }
+            run_item_repeat_add(rep, child);
+        }
+
+        skip_newlines(p);
+        if (!expect(p, TOK_RBRACE, "expected '}' to close repeat block")) {
+            run_item_free(rep);
+            return NULL;
+        }
+        return rep;
+    }
+
+    const Token *t = cur(p);
+    fsl_error(t->line, "expected string or 'repeat' in run sequence (got %s)",
+              token_type_name(t->type));
+    p->had_error = true;
+    return NULL;
+}
+
 static bool parse_run(Parser *p, Program *prog) {
     const Token *kw = advance(p); /* 'run' */
     if (prog->has_run) {
@@ -403,22 +466,37 @@ static bool parse_run(Parser *p, Program *prog) {
     prog->has_run = true;
     prog->run_line = kw->line;
 
-    if (peek_past_newlines(p) != TOK_STRING) {
+    if (!is_run_item_start(peek_past_newlines(p))) {
         const Token *t = cur(p);
-        fsl_error(kw->line, "expected string literal after 'run' (got %s)",
+        fsl_error(kw->line, "expected string or 'repeat' after 'run' (got %s)",
                   token_type_name(t->type));
         p->had_error = true;
         return false;
     }
 
-    while (peek_past_newlines(p) == TOK_STRING) {
+    while (is_run_item_start(peek_past_newlines(p))) {
         skip_newlines(p);
-        const Token *str_tok = advance(p);
-        char *str = fsl_strndup(str_tok->start, str_tok->length);
-        program_add_run_item(prog, run_item_str(str, str_tok->line));
-        free(str);
+        RunItem *item = parse_run_item(p);
+        if (!item) {
+            return false;
+        }
+        program_add_run_item(prog, item);
     }
 
+    return expect_sep_or_eof(p);
+}
+
+static bool parse_assert(Parser *p, Program *prog) {
+    const Token *kw = advance(p); /* 'assert' */
+    if (!expect(p, TOK_FINAL, "expected 'final' after 'assert'")) {
+        return false;
+    }
+    Expr *expr = parse_expr(p);
+    if (!expr) {
+        return false;
+    }
+    AssertDecl decl = {ASSERT_FINAL, expr, kw->line};
+    program_add_assert(prog, decl);
     return expect_sep_or_eof(p);
 }
 
@@ -458,6 +536,8 @@ bool parse_program(const TokenList *tokens, Program *out_prog) {
             ok = parse_handler(&p, out_prog);
         } else if (at(&p, TOK_RUN)) {
             ok = parse_run(&p, out_prog);
+        } else if (at(&p, TOK_ASSERT)) {
+            ok = parse_assert(&p, out_prog);
         } else {
             const Token *t = cur(&p);
             fsl_error(t->line, "unexpected token %s at top level", token_type_name(t->type));

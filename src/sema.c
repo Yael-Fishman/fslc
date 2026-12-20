@@ -156,6 +156,11 @@ static bool check_run_item(const RunItem *item) {
         }
         return true;
     }
+    if (item->as.repeat.count < 0) {
+        fsl_error(item->line, "repeat count %lld must be non-negative",
+                  (long long)item->as.repeat.count);
+        return false;
+    }
     for (size_t i = 0; i < item->as.repeat.item_count; i++) {
         if (!check_run_item(item->as.repeat.items[i])) {
             return false;
@@ -223,6 +228,22 @@ bool analyze_program(Program *prog) {
     /* 3. Validate run items. */
     for (size_t i = 0; i < prog->run_item_count; i++) {
         if (!check_run_item(prog->run_items[i])) {
+            return false;
+        }
+    }
+
+    /* 4. Validate assertions. */
+    for (size_t i = 0; i < prog->assert_count; i++) {
+        AssertDecl *a = &prog->asserts[i];
+        if (a->kind == ASSERT_FINAL && !prog->has_run) {
+            fsl_error(a->line, "'assert final' requires a 'run' declaration");
+            return false;
+        }
+        if (!check_expr(prog, a->expr)) {
+            return false;
+        }
+        if (a->expr->inferred_type != VAL_BOOL) {
+            fsl_error(a->line, "assertion expression must be boolean");
             return false;
         }
     }

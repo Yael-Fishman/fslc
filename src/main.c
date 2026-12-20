@@ -5,6 +5,7 @@
 #include "machine.h"
 #include "parser.h"
 #include "sema.h"
+#include "sim.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -60,7 +61,8 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    bool ok = emit_outputs(input_path, &prog, &machine, inputs);
+    bool ok = sim_run_and_verify(&prog, &machine, inputs) &&
+              emit_outputs(input_path, &prog, &machine, inputs);
 
     free(inputs);
     machine_free(&machine);

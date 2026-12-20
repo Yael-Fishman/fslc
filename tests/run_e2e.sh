@@ -65,9 +65,27 @@ if ! grep -q "after 3 steps, state machine finished successfully at state 0$" <<
     echo "$turn_out"
     exit 1
 fi
-echo "PASS  e2e turnstile (3 steps -> state 0 on fsm)"
+if [ ! -f "$TMP/turnstile.dot" ] || \
+   ! grep -q 'digraph "turnstile"' "$TMP/turnstile.dot" || \
+   ! grep -q '0 -> 1 \[label="c"\];' "$TMP/turnstile.dot"; then
+    echo "FAIL: turnstile.dot missing expected graph contents"
+    exit 1
+fi
+echo "PASS  e2e turnstile (3 steps -> state 0 on fsm + .dot generated)"
 
-# 3. Failing compile must report line number and not write or overwrite outputs
+# 3. Turnstile with multi-line repeat + assert final
+mkdir -p "$TMP/rep"
+cp "$ROOT/tests/cases/turnstile_repeat.fsl" "$TMP/rep/turnstile_repeat.fsl"
+"$FSLC" "$TMP/rep/turnstile_repeat.fsl"
+rep_out="$("$FSM" "$TMP/rep/turnstile.fsm" "$TMP/rep/turnstile.inputs")"
+if ! grep -q "after 6 steps, state machine finished successfully at state 1$" <<<"$rep_out"; then
+    echo "FAIL: unexpected turnstile_repeat simulator output:"
+    echo "$rep_out"
+    exit 1
+fi
+echo "PASS  e2e turnstile_repeat (repeat + assert final -> 6 steps, state 1)"
+
+# 4. Failing compile or failed assert must report line number and write no outputs
 cat > "$TMP/bad.fsl" <<'EOF'
 machine turnstile
 reg credit : 0..1 = 99
@@ -89,14 +107,21 @@ fi
 cat > "$TMP/fresh_bad.fsl" <<'EOF'
 machine freshbad
 reg x : 0..1 = 0
-on a { x = true }
+on a { x = x + 1 }
+run "a"
+assert final x == 0
 EOF
+assert_err="$("$FSLC" "$TMP/fresh_bad.fsl" 2>&1 || true)"
 if "$FSLC" "$TMP/fresh_bad.fsl" 2>/dev/null; then
-    echo "FAIL: expected fresh_bad.fsl to fail compilation"
+    echo "FAIL: expected fresh_bad.fsl to fail assertion"
     exit 1
 fi
-if [ -e "$TMP/freshbad.fsm" ] || [ -e "$TMP/freshbad.inputs" ] || [ -e "$TMP/freshbad.map" ]; then
-    echo "FAIL: failing compile wrote output files"
+if ! grep -q "Error (line 5):" <<<"$assert_err"; then
+    echo "FAIL: expected line 5 in assert error message, got: $assert_err"
     exit 1
 fi
-echo "PASS  e2e failed compile reports line number and writes no outputs"
+if [ -e "$TMP/freshbad.fsm" ] || [ -e "$TMP/freshbad.inputs" ] || [ -e "$TMP/freshbad.map" ] || [ -e "$TMP/freshbad.dot" ]; then
+    echo "FAIL: failing assert wrote output files"
+    exit 1
+fi
+echo "PASS  e2e failed compile/assert reports line number and writes no outputs"
