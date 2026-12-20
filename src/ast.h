@@ -9,13 +9,15 @@
 
 typedef enum {
     VAL_INT,
-    VAL_BOOL
+    VAL_BOOL,
+    VAL_ENUM
 } ValueType;
 
 typedef enum {
     REG_RANGE,
     REG_BOOL,
-    REG_MATCH
+    REG_MATCH,
+    REG_ENUM
 } RegKind;
 
 typedef struct Expr Expr;
@@ -23,15 +25,21 @@ struct Expr {
     enum {
         EXPR_INT,
         EXPR_BOOL,
+        EXPR_ENUM,
         EXPR_VAR,
         EXPR_UNARY,
         EXPR_BINARY
     } kind;
     int line;
     ValueType inferred_type;
+    int enum_reg_idx; /* Target REG_ENUM register index when inferred_type == VAL_ENUM */
     union {
         int64_t int_val;
         bool bool_val;
+        struct {
+            int reg_idx;
+            int64_t val;
+        } enum_lit;
         struct {
             char *name;
             int reg_idx; /* Resolved during semantic analysis (-1 before) */
@@ -83,6 +91,9 @@ typedef struct {
     int64_t high;
     int64_t init_val;
     bool init_is_bool; /* Tracks whether initializer syntax was true/false vs int */
+    char *init_ident;  /* Initializer identifier for REG_ENUM (or error check) */
+    char **enum_vals;  /* Variant names for REG_ENUM */
+    size_t enum_count;
     char *pattern;     /* Raw pattern string for REG_MATCH */
     int match_idx;     /* 0..match_count-1 for REG_MATCH, -1 otherwise */
 } RegDecl;

@@ -7,16 +7,39 @@
 #include "sema.h"
 #include "sim.h"
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+
+static void print_usage(const char *prog_name) {
+    fprintf(stderr, "Usage: %s [--trace] <file.fsl>\n", prog_name);
+}
 
 int main(int argc, char **argv) {
-    if (argc != 2) {
-        fprintf(stderr, "Usage: %s <file.fsl>\n", argv[0]);
+    bool trace = false;
+    const char *input_path = NULL;
+
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--trace") == 0) {
+            trace = true;
+        } else if (argv[i][0] == '-') {
+            fsl_error(0, "unknown option '%s'", argv[i]);
+            print_usage(argv[0]);
+            return 1;
+        } else if (input_path == NULL) {
+            input_path = argv[i];
+        } else {
+            print_usage(argv[0]);
+            return 1;
+        }
+    }
+
+    if (input_path == NULL) {
+        print_usage(argv[0]);
         return 1;
     }
 
-    const char *input_path = argv[1];
     char *src = fsl_read_file(input_path, NULL);
     if (!src) {
         fsl_error(0, "could not open input file '%s'", input_path);
@@ -61,7 +84,8 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    bool ok = sim_run_and_verify(&prog, &machine, inputs) &&
+    bool ok = sim_verify_always(&prog, &machine) &&
+              sim_run_and_verify(&prog, &machine, inputs, trace) &&
               emit_outputs(input_path, &prog, &machine, inputs);
 
     free(inputs);

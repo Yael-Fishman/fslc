@@ -172,3 +172,60 @@ if [ -e "$TMP/cwd/toobig.fsm" ] || [ -e "$TMP/cwd/toobig.dot" ]; then
     exit 1
 fi
 echo "PASS  e2e CLI errors, relative CWD path, no-run machine, and >100 transition guard"
+
+# 7. Phase 4 extensions e2e: enum registers + assert always + --trace + counterexample
+mkdir -p "$TMP/ext"
+cp "$ROOT/tests/cases/airlock_safe.fsl" "$TMP/ext/airlock_safe.fsl"
+trace_out="$("$FSLC" --trace "$TMP/ext/airlock_safe.fsl")"
+if ! grep -q '^\[trace\] step 0 (init): state 0 | outer=closed inner=closed pressure=low$' <<<"$trace_out" || \
+   ! grep -q '^\[trace\] step 1 ('"'"'o'"'"'): state 0 -> state 1 | outer=open inner=closed pressure=low$' <<<"$trace_out" || \
+   ! grep -q '^\[trace\] final state 0: 1 assert final check(s) passed$' <<<"$trace_out"; then
+    echo "FAIL: unexpected --trace output:"
+    echo "$trace_out"
+    exit 1
+fi
+if ! grep -q '^0 outer=closed inner=closed pressure=low$' "$TMP/ext/airlock.map"; then
+    echo "FAIL: airlock.map missing enum names"
+    cat "$TMP/ext/airlock.map"
+    exit 1
+fi
+air_out="$("$FSM" "$TMP/ext/airlock.fsm" "$TMP/ext/airlock.inputs")"
+if ! grep -q "after 6 steps, state machine finished successfully at state 0$" <<<"$air_out"; then
+    echo "FAIL: unexpected airlock simulator output: $air_out"
+    exit 1
+fi
+
+cat > "$TMP/ext/airlock_bug.fsl" <<'EOF'
+machine airlock_bug
+reg outer : {closed, open} = closed
+reg inner : {closed, open} = closed
+on a { outer = open }
+on b { inner = open }
+assert always !(outer == open && inner == open)
+EOF
+bug_err="$("$FSLC" "$TMP/ext/airlock_bug.fsl" 2>&1 || true)"
+if "$FSLC" "$TMP/ext/airlock_bug.fsl" 2>/dev/null; then
+    echo "FAIL: expected airlock_bug.fsl to fail assert always"
+    exit 1
+fi
+if ! grep -q 'counterexample input: "ab"' <<<"$bug_err" || \
+   [ -e "$TMP/ext/airlock_bug.fsm" ]; then
+    echo "FAIL: expected shortest counterexample \"ab\" and no outputs, got: $bug_err"
+    exit 1
+fi
+if "$FSLC" --unknown-flag "$TMP/ext/airlock_safe.fsl" 2>/dev/null; then
+    echo "FAIL: expected unknown CLI flag to fail"
+    exit 1
+fi
+# --trace after filename and on a no-run file
+norun_trace="$("$FSLC" "$TMP/cwd/norun.fsl" --trace)"
+if ! grep -q '^\[trace\] step 0 (init): state 0 | x=0$' <<<"$norun_trace"; then
+    echo "FAIL: unexpected no-run --trace output: $norun_trace"
+    exit 1
+fi
+# --trace on failing assert final must still fail and write no files
+if "$FSLC" --trace "$TMP/fresh_bad.fsl" >/dev/null 2>&1 || [ -e "$TMP/freshbad.fsm" ]; then
+    echo "FAIL: --trace on failing assert final did not abort cleanly"
+    exit 1
+fi
+echo "PASS  e2e Phase 4 extensions (enum, assert always, --trace, and counterexample)"

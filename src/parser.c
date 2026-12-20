@@ -308,6 +308,11 @@ static bool parse_reg_init(Parser *p, RegDecl *decl) {
         decl->init_is_bool = true;
         return true;
     }
+    if (!neg && at(p, TOK_IDENT)) {
+        const Token *tok = advance(p);
+        decl->init_ident = fsl_strndup(tok->start, tok->length);
+        return true;
+    }
 
     const Token *t = cur(p);
     fsl_error(t->line,
@@ -316,6 +321,16 @@ static bool parse_reg_init(Parser *p, RegDecl *decl) {
               token_type_name(t->type));
     p->had_error = true;
     return false;
+}
+
+static void free_reg_decl_partial(RegDecl *decl) {
+    free(decl->name);
+    free(decl->init_ident);
+    for (size_t i = 0; i < decl->enum_count; i++) {
+        free(decl->enum_vals[i]);
+    }
+    free(decl->enum_vals);
+    free(decl->pattern);
 }
 
 static bool parse_reg_decl(Parser *p, Program *prog) {
@@ -339,23 +354,59 @@ static bool parse_reg_decl(Parser *p, Program *prog) {
         decl.high = 1;
         if (!expect(p, TOK_ASSIGN, "expected '=' after 'bool'") ||
             !parse_reg_init(p, &decl)) {
-            free(decl.name);
+            free_reg_decl_partial(&decl);
             return false;
         }
+    } else if (match_tok(p, TOK_LBRACE)) {
+        decl.kind = REG_ENUM;
+        size_t cap = 4;
+        decl.enum_vals = xmalloc(cap * sizeof(char *));
+
+        skip_newlines(p);
+        const Token *first_val = cur(p);
+        if (!expect(p, TOK_IDENT, "expected enum value name")) {
+            free_reg_decl_partial(&decl);
+            return false;
+        }
+        decl.enum_vals[decl.enum_count++] = fsl_strndup(first_val->start, first_val->length);
+
+        while (match_tok(p, TOK_COMMA)) {
+            skip_newlines(p);
+            const Token *val_tok = cur(p);
+            if (!expect(p, TOK_IDENT, "expected enum value name after ','")) {
+                free_reg_decl_partial(&decl);
+                return false;
+            }
+            if (decl.enum_count == cap) {
+                cap *= 2;
+                decl.enum_vals = xrealloc(decl.enum_vals, cap * sizeof(char *));
+            }
+            decl.enum_vals[decl.enum_count++] = fsl_strndup(val_tok->start, val_tok->length);
+        }
+
+        skip_newlines(p);
+        if (!expect(p, TOK_RBRACE, "expected '}' after enum values") ||
+            !expect(p, TOK_ASSIGN, "expected '=' after enum definition") ||
+            !parse_reg_init(p, &decl)) {
+            free_reg_decl_partial(&decl);
+            return false;
+        }
+        decl.low = 0;
+        decl.high = (int64_t)decl.enum_count - 1;
     } else if (at(p, TOK_INT)) {
         const Token *low_tok = advance(p);
         if (!expect(p, TOK_DOTDOT, "expected '..' in register range")) {
-            free(decl.name);
+            free_reg_decl_partial(&decl);
             return false;
         }
         const Token *high_tok = cur(p);
         if (!expect(p, TOK_INT, "expected upper bound integer after '..'")) {
-            free(decl.name);
+            free_reg_decl_partial(&decl);
             return false;
         }
         if (!expect(p, TOK_ASSIGN, "expected '=' after register range") ||
             !parse_reg_init(p, &decl)) {
-            free(decl.name);
+            free_reg_decl_partial(&decl);
             return false;
         }
         decl.kind = REG_RANGE;
@@ -363,9 +414,9 @@ static bool parse_reg_decl(Parser *p, Program *prog) {
         decl.high = high_tok->int_val;
     } else {
         const Token *t = cur(p);
-        fsl_error(t->line, "expected register range or 'bool' after ':' (got %s)",
+        fsl_error(t->line, "expected register range, 'bool', or '{...}' after ':' (got %s)",
                   token_type_name(t->type));
-        free(decl.name);
+        free_reg_decl_partial(&decl);
         p->had_error = true;
         return false;
     }
@@ -510,14 +561,23 @@ static bool parse_run(Parser *p, Program *prog) {
 
 static bool parse_assert(Parser *p, Program *prog) {
     const Token *kw = advance(p); /* 'assert' */
-    if (!expect(p, TOK_FINAL, "expected 'final' after 'assert'")) {
+    AssertKind kind;
+    if (match_tok(p, TOK_FINAL)) {
+        kind = ASSERT_FINAL;
+    } else if (match_tok(p, TOK_ALWAYS)) {
+        kind = ASSERT_ALWAYS;
+    } else {
+        const Token *t = cur(p);
+        fsl_error(t->line, "expected 'final' or 'always' after 'assert' (got %s)",
+                  token_type_name(t->type));
+        p->had_error = true;
         return false;
     }
     Expr *expr = parse_expr(p);
     if (!expr) {
         return false;
     }
-    AssertDecl decl = {ASSERT_FINAL, expr, kw->line};
+    AssertDecl decl = {kind, expr, kw->line};
     program_add_assert(prog, decl);
     return expect_sep_or_eof(p);
 }

@@ -10,6 +10,9 @@ bool eval_expr(const Program *prog, const Expr *e, const int64_t *regs, int64_t 
         case EXPR_BOOL:
             *out_val = e->as.bool_val ? 1 : 0;
             return true;
+        case EXPR_ENUM:
+            *out_val = e->as.enum_lit.val;
+            return true;
         case EXPR_VAR:
             *out_val = regs[e->as.var.reg_idx];
             return true;
@@ -116,6 +119,8 @@ bool exec_stmt(const Program *prog, const Stmt *s, int64_t *regs) {
             const RegDecl *r = &prog->regs[idx];
             if (r->kind == REG_RANGE) {
                 regs[idx] = wrap_range(val, r->low, r->high);
+            } else if (r->kind == REG_ENUM) {
+                regs[idx] = val;
             } else {
                 regs[idx] = val != 0 ? 1 : 0;
             }

@@ -19,7 +19,24 @@ static bool write_reg_binding(FILE *fp, const RegDecl *r, int64_t val) {
     if (r->kind == REG_BOOL || r->kind == REG_MATCH) {
         return fprintf(fp, "%s=%s", r->name, val ? "true" : "false") >= 0;
     }
+    if (r->kind == REG_ENUM) {
+        const char *label =
+            (val >= 0 && (size_t)val < r->enum_count) ? r->enum_vals[val] : "?";
+        return fprintf(fp, "%s=%s", r->name, label) >= 0;
+    }
     return fprintf(fp, "%s=%lld", r->name, (long long)val) >= 0;
+}
+
+bool write_state_regs(FILE *fp, const Program *prog, const int64_t *vals, const char *sep) {
+    for (size_t r = 0; r < prog->reg_count; r++) {
+        if (r > 0 && fputs(sep, fp) == EOF) {
+            return false;
+        }
+        if (!write_reg_binding(fp, &prog->regs[r], vals[r])) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static bool write_fsm_file(FILE *fp, const FsmMachine *m) {
@@ -48,9 +65,9 @@ static bool write_map_file(FILE *fp, const Program *prog, const FsmMachine *m) {
         if (fprintf(fp, "%zu", s) < 0) {
             return false;
         }
-        for (size_t r = 0; r < prog->reg_count; r++) {
+        if (prog->reg_count > 0) {
             if (fputc(' ', fp) == EOF ||
-                !write_reg_binding(fp, &prog->regs[r], m->states[s].reg_vals[r])) {
+                !write_state_regs(fp, prog, m->states[s].reg_vals, " ")) {
                 return false;
             }
         }
@@ -72,9 +89,9 @@ static bool write_dot_file(FILE *fp, const Program *prog, const FsmMachine *m) {
         if (fprintf(fp, "  %zu [label=\"%zu", s, s) < 0) {
             return false;
         }
-        for (size_t r = 0; r < prog->reg_count; r++) {
-            if (fprintf(fp, "\\n") < 0 ||
-                !write_reg_binding(fp, &prog->regs[r], m->states[s].reg_vals[r])) {
+        if (prog->reg_count > 0) {
+            if (fputs("\\n", fp) == EOF ||
+                !write_state_regs(fp, prog, m->states[s].reg_vals, "\\n")) {
                 return false;
             }
         }

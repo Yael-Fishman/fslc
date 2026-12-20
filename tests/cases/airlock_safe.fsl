@@ -1,0 +1,25 @@
+machine airlock
+reg outer : {closed, open} = closed
+reg inner : {closed, open} = closed
+reg pressure : {low, high} = low
+
+on o {
+    if inner == closed && pressure == low { outer = open }
+}
+on i {
+    if outer == closed && pressure == high { inner = open }
+}
+on c {
+    outer = closed
+    inner = closed
+}
+on p {
+    if outer == closed { pressure = high }
+}
+on d {
+    if inner == closed { pressure = low }
+}
+
+assert always !(outer == open && inner == open)
+run "ocpicd"
+assert final outer == closed && inner == closed && pressure == low

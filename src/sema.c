@@ -2,6 +2,7 @@
 #include "common.h"
 #include "regex.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 static int find_reg(const Program *prog, const char *name) {
@@ -13,31 +14,80 @@ static int find_reg(const Program *prog, const char *name) {
     return -1;
 }
 
+static int find_enum_variant(const RegDecl *r, const char *name) {
+    for (size_t i = 0; i < r->enum_count; i++) {
+        if (strcmp(r->enum_vals[i], name) == 0) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static ValueType reg_value_type(const RegDecl *r) {
+    switch (r->kind) {
+        case REG_BOOL:
+        case REG_MATCH:
+            return VAL_BOOL;
+        case REG_ENUM:
+            return VAL_ENUM;
+        case REG_RANGE:
+            return VAL_INT;
+    }
+    return VAL_INT;
+}
+
+static bool check_expr_ctx(const Program *prog, Expr *e, int expected_enum_reg);
+
 static bool check_expr(const Program *prog, Expr *e) {
+    return check_expr_ctx(prog, e, -1);
+}
+
+/*
+ * Context-based enum resolution lets multiple enum registers share variant names
+ * (such as `outer = open` and `inner = open`) without qualified syntax.
+ */
+static bool check_expr_ctx(const Program *prog, Expr *e, int expected_enum_reg) {
     switch (e->kind) {
         case EXPR_INT:
             e->inferred_type = VAL_INT;
+            e->enum_reg_idx = -1;
             return true;
         case EXPR_BOOL:
             e->inferred_type = VAL_BOOL;
+            e->enum_reg_idx = -1;
+            return true;
+        case EXPR_ENUM:
+            e->inferred_type = VAL_ENUM;
+            e->enum_reg_idx = e->as.enum_lit.reg_idx;
             return true;
         case EXPR_VAR: {
             int idx = find_reg(prog, e->as.var.name);
-            if (idx < 0) {
-                fsl_error(e->line, "undeclared register '%s'", e->as.var.name);
-                return false;
+            if (idx >= 0) {
+                e->as.var.reg_idx = idx;
+                e->inferred_type = reg_value_type(&prog->regs[idx]);
+                e->enum_reg_idx = prog->regs[idx].kind == REG_ENUM ? idx : -1;
+                return true;
             }
-            e->as.var.reg_idx = idx;
-            e->inferred_type =
-                (prog->regs[idx].kind == REG_BOOL || prog->regs[idx].kind == REG_MATCH)
-                    ? VAL_BOOL
-                    : VAL_INT;
-            return true;
+            if (expected_enum_reg >= 0) {
+                int variant = find_enum_variant(&prog->regs[expected_enum_reg], e->as.var.name);
+                if (variant >= 0) {
+                    free(e->as.var.name);
+                    e->kind = EXPR_ENUM;
+                    e->as.enum_lit.reg_idx = expected_enum_reg;
+                    e->as.enum_lit.val = variant;
+                    e->inferred_type = VAL_ENUM;
+                    e->enum_reg_idx = expected_enum_reg;
+                    return true;
+                }
+            }
+            fsl_error(e->line, "undeclared register '%s'", e->as.var.name);
+            return false;
         }
         case EXPR_UNARY:
             if (!check_expr(prog, e->as.unary.operand)) {
                 return false;
             }
+            e->enum_reg_idx = -1;
             if (e->as.unary.op == TOK_MINUS) {
                 if (e->as.unary.operand->inferred_type != VAL_INT) {
                     fsl_error(e->line, "unary '-' requires an integer operand");
@@ -58,10 +108,43 @@ static bool check_expr(const Program *prog, Expr *e) {
         case EXPR_BINARY: {
             Expr *lhs = e->as.binary.left;
             Expr *rhs = e->as.binary.right;
+            TokenType op = e->as.binary.op;
+
+            if (op == TOK_EQ || op == TOK_NEQ) {
+                int lhs_ctx = -1;
+                int rhs_ctx = -1;
+                if (lhs->kind == EXPR_VAR) {
+                    int r_idx = find_reg(prog, lhs->as.var.name);
+                    if (r_idx >= 0 && prog->regs[r_idx].kind == REG_ENUM) {
+                        rhs_ctx = r_idx;
+                    }
+                }
+                if (rhs_ctx < 0 && rhs->kind == EXPR_VAR) {
+                    int r_idx = find_reg(prog, rhs->as.var.name);
+                    if (r_idx >= 0 && prog->regs[r_idx].kind == REG_ENUM) {
+                        lhs_ctx = r_idx;
+                    }
+                }
+                if (!check_expr_ctx(prog, lhs, lhs_ctx) ||
+                    !check_expr_ctx(prog, rhs, rhs_ctx)) {
+                    return false;
+                }
+                if (lhs->inferred_type != rhs->inferred_type ||
+                    (lhs->inferred_type == VAL_ENUM &&
+                     lhs->enum_reg_idx != rhs->enum_reg_idx)) {
+                    fsl_error(e->line, "equality operands must have matching types");
+                    return false;
+                }
+                e->inferred_type = VAL_BOOL;
+                e->enum_reg_idx = -1;
+                return true;
+            }
+
             if (!check_expr(prog, lhs) || !check_expr(prog, rhs)) {
                 return false;
             }
-            switch (e->as.binary.op) {
+            e->enum_reg_idx = -1;
+            switch (op) {
                 case TOK_PLUS:
                 case TOK_MINUS:
                     if (lhs->inferred_type != VAL_INT || rhs->inferred_type != VAL_INT) {
@@ -76,14 +159,6 @@ static bool check_expr(const Program *prog, Expr *e) {
                 case TOK_GE:
                     if (lhs->inferred_type != VAL_INT || rhs->inferred_type != VAL_INT) {
                         fsl_error(e->line, "comparison operator requires integer operands");
-                        return false;
-                    }
-                    e->inferred_type = VAL_BOOL;
-                    return true;
-                case TOK_EQ:
-                case TOK_NEQ:
-                    if (lhs->inferred_type != rhs->inferred_type) {
-                        fsl_error(e->line, "equality operands must have matching types");
                         return false;
                     }
                     e->inferred_type = VAL_BOOL;
@@ -118,11 +193,13 @@ static bool check_stmt(const Program *prog, Stmt *s) {
                 return false;
             }
             s->as.assign.reg_idx = idx;
-            if (!check_expr(prog, s->as.assign.value)) {
+            int expected_enum = prog->regs[idx].kind == REG_ENUM ? idx : -1;
+            if (!check_expr_ctx(prog, s->as.assign.value, expected_enum)) {
                 return false;
             }
-            ValueType expected = prog->regs[idx].kind == REG_BOOL ? VAL_BOOL : VAL_INT;
-            if (s->as.assign.value->inferred_type != expected) {
+            ValueType expected = reg_value_type(&prog->regs[idx]);
+            if (s->as.assign.value->inferred_type != expected ||
+                (expected == VAL_ENUM && s->as.assign.value->enum_reg_idx != idx)) {
                 fsl_error(s->line, "type mismatch assigning to register '%s'",
                           s->as.assign.target);
                 return false;
@@ -193,13 +270,45 @@ bool analyze_program(Program *prog) {
                 return false;
             }
             r->match_idx = (int)(prog->match_count++);
+        } else if (r->kind == REG_ENUM) {
+            for (size_t v = 0; v < r->enum_count; v++) {
+                if (find_reg(prog, r->enum_vals[v]) >= 0) {
+                    fsl_error(r->line, "enum value '%s' conflicts with a register name",
+                              r->enum_vals[v]);
+                    return false;
+                }
+                for (size_t u = 0; u < v; u++) {
+                    if (strcmp(r->enum_vals[v], r->enum_vals[u]) == 0) {
+                        fsl_error(r->line, "duplicate enum value '%s' in register '%s'",
+                                  r->enum_vals[v], r->name);
+                        return false;
+                    }
+                }
+            }
+            if (!r->init_ident) {
+                fsl_error(r->line, "enum register '%s' must be initialized with an enum value",
+                          r->name);
+                return false;
+            }
+            int v_idx = find_enum_variant(r, r->init_ident);
+            if (v_idx < 0) {
+                fsl_error(r->line, "invalid initial value '%s' for enum register '%s'",
+                          r->init_ident, r->name);
+                return false;
+            }
+            r->init_val = v_idx;
         } else if (r->kind == REG_BOOL) {
-            if (!r->init_is_bool) {
-                fsl_error(r->line, "cannot initialize bool register '%s' with numeric value",
+            if (r->init_ident || !r->init_is_bool) {
+                fsl_error(r->line, "cannot initialize bool register '%s' with non-boolean value",
                           r->name);
                 return false;
             }
         } else if (r->kind == REG_RANGE) {
+            if (r->init_ident) {
+                fsl_error(r->line, "cannot initialize numeric register '%s' with identifier '%s'",
+                          r->name, r->init_ident);
+                return false;
+            }
             if (r->init_is_bool) {
                 fsl_error(r->line, "cannot initialize numeric register '%s' with boolean value",
                           r->name);

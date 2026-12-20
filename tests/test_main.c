@@ -297,7 +297,7 @@ static void test_nested_repeat_and_assert_final(void) {
     char *inputs = NULL;
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand spec repeat");
     ASSERT_TRUE(strcmp(inputs, "ccpcpp") == 0, "expanded run equals ccpcpp");
-    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs), "6 steps mod 6 ends with count == 0");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false), "6 steps mod 6 ends with count == 0");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -316,7 +316,7 @@ static void test_nested_repeat_and_assert_final(void) {
                 "repeat 0 { \"z\" } still includes 'z' in alphabet");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand nested repeat");
     ASSERT_TRUE(strcmp(inputs, "abbbabbb") == 0, "nested repeat expands to abbbabbb");
-    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs), "assert final passes on abbbabbb");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false), "assert final passes on abbbabbb");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -329,7 +329,7 @@ static void test_nested_repeat_and_assert_final(void) {
         "assert final x == 3\n";
     ASSERT_TRUE(compile_src(fail_assert_src, &prog, &m), "compile fail_assert");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand fail_assert");
-    ASSERT_TRUE(!sim_run_and_verify(&prog, &m, inputs), "assert final detects false outcome");
+    ASSERT_TRUE(!sim_run_and_verify(&prog, &m, inputs, false), "assert final detects false outcome");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -350,7 +350,7 @@ static void test_nested_repeat_and_assert_final(void) {
     ASSERT_TRUE(compile_src(empty_src, &prog, &m), "compile empty machine");
     ASSERT_TRUE(m.state_count == 1 && m.letter_count == 0, "empty machine has 1 state, 0 letters");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs) && inputs[0] == '\0', "empty run is \"\"");
-    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs), "empty sim succeeds");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false), "empty sim succeeds");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -364,7 +364,7 @@ static void test_nested_repeat_and_assert_final(void) {
         "assert final x == 1\n";
     ASSERT_TRUE(compile_src(multi_assert_fail, &prog, &m), "compile multi assert");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs) && inputs[0] == '\0', "empty run expands to \"\"");
-    ASSERT_TRUE(!sim_run_and_verify(&prog, &m, inputs), "second failing assert caught on state 0");
+    ASSERT_TRUE(!sim_run_and_verify(&prog, &m, inputs, false), "second failing assert caught on state 0");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -476,7 +476,7 @@ static void test_match_registers_and_bfs(void) {
     ASSERT_TRUE(m.state_count > 2,
                 "states with identical code=false stay distinct by DFA progress");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand match lock run");
-    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs),
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false),
                 "match updates before 'on c' handler so unlocked becomes true");
     free(inputs);
     machine_free(&m);
@@ -491,7 +491,7 @@ static void test_match_registers_and_bfs(void) {
     ASSERT_TRUE(compile_src(nullable_src, &prog, &m), "compile nullable match");
     ASSERT_TRUE(m.states[0].reg_vals[0] == 1, "match /a*/ starts true at state 0");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand nullable run");
-    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs), "nullable assert passes on empty run");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false), "nullable assert passes on empty run");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -525,7 +525,7 @@ static void test_match_registers_and_bfs(void) {
         "assert final !m1 && m2 && hit\n";
     ASSERT_TRUE(compile_src(multi_match_src, &prog, &m), "compile multi-match");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand multi-match");
-    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs), "multi-match comparison works");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false), "multi-match comparison works");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -587,7 +587,7 @@ static void test_edge_cases_and_errors(void) {
         "machine semi; reg x : 0..2 = 0; on a {}; on b { x = x + 1; }; run \"ab\"; assert final x == 1 # eof comment";
     ASSERT_TRUE(compile_src(semi_src, &prog, &m), "compile semicolon + empty block + EOF comment");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand semi run");
-    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs), "semi assert passes");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false), "semi assert passes");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -619,6 +619,102 @@ static void test_edge_cases_and_errors(void) {
     expr_free(neg_min);
 }
 
+static void test_phase4_extensions(void) {
+    Program prog;
+    FsmMachine m;
+    char *inputs = NULL;
+
+    /* 1. Enum registers: shared variant names, reversed comparison, parenthesized literal */
+    const char *enum_ok =
+        "machine doors\n"
+        "reg outer : {closed, open} = closed\n"
+        "reg inner : {closed, open} = open\n"
+        "on a {\n"
+        "  if open == inner && outer == (closed) {\n"
+        "    inner = closed\n"
+        "    outer = open\n"
+        "  }\n"
+        "}\n"
+        "assert always !(outer == open && inner == open)\n"
+        "run \"a\"\n"
+        "assert final outer == open && inner == closed\n";
+    ASSERT_TRUE(compile_src(enum_ok, &prog, &m), "compile shared-name enum registers");
+    ASSERT_TRUE(sim_verify_always(&prog, &m), "assert always passes on safe enum machine");
+    ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand enum run");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false), "enum assert final passes");
+    free(inputs);
+    machine_free(&m);
+    program_free(&prog);
+
+    /* 2. Enum error rejections */
+    const char *enum_bad[] = {
+        "machine b\nreg d : {} = a\n",
+        "machine b\nreg d : {red, red} = red\n",
+        "machine b\nreg d : {red, green} = blue\n",
+        "machine b\nreg d : {red, green} = 0\n",
+        "machine b\nreg d : {red, green} = red\non a { d = 0 }\n",
+        "machine b\nreg d : {red, green} = red\nreg x : 0..1 = 0\non a { x = red }\n",
+        "machine b\nreg o : {closed, open} = closed\nreg i : {closed, open} = closed\non a { o = i }\n",
+        "machine b\nreg o : {closed, open} = closed\nreg i : {closed, open} = closed\non a { if o == i { o = open } }\n",
+        "machine b\nreg o : {closed, open} = closed\non a { if o < open { o = open } }\n",
+        "machine b\nreg o : {closed, open} = closed\non a { o = o + 1 }\n",
+        "machine b\nreg r : 0..1 = 0\nreg d : {r, s} = r\n",
+        "machine b\nreg d : {d, s} = s\n",
+    };
+    for (size_t i = 0; i < sizeof(enum_bad) / sizeof(enum_bad[0]); i++) {
+        ASSERT_TRUE(!compile_src(enum_bad[i], &prog, &m), "invalid enum usage rejected");
+    }
+
+    /* 3. assert always allowed without run, detects State 0 & multi-step counterexamples, works with match */
+    const char *always_state0_fail =
+        "machine s0bad\n"
+        "reg x : 0..2 = 2\n"
+        "assert always x < 2\n";
+    ASSERT_TRUE(compile_src(always_state0_fail, &prog, &m), "compile state 0 failing invariant");
+    ASSERT_TRUE(!sim_verify_always(&prog, &m), "assert always catches violation at state 0");
+    machine_free(&m);
+    program_free(&prog);
+
+    const char *always_match =
+        "machine minv\n"
+        "match m /.*ab/\n"
+        "reg alarm : bool = false\n"
+        "on b { if m { alarm = true } }\n"
+        "assert always !m || alarm\n";
+    ASSERT_TRUE(compile_src(always_match, &prog, &m), "compile assert always with match");
+    ASSERT_TRUE(sim_verify_always(&prog, &m), "assert always holds alongside match register");
+    machine_free(&m);
+    program_free(&prog);
+    const char *always_norun_ok =
+        "machine inv\n"
+        "reg x : 0..2 = 0\n"
+        "on a { if x < 2 { x = x + 1 } }\n"
+        "assert always x <= 2\n";
+    ASSERT_TRUE(compile_src(always_norun_ok, &prog, &m), "compile assert always without run");
+    ASSERT_TRUE(sim_verify_always(&prog, &m), "assert always passes without run");
+    machine_free(&m);
+    program_free(&prog);
+
+    const char *always_fail =
+        "machine unsafe\n"
+        "reg outer : {closed, open} = closed\n"
+        "reg inner : {closed, open} = closed\n"
+        "on a { outer = open }\n"
+        "on b { inner = open }\n"
+        "assert always !(outer == open && inner == open)\n";
+    ASSERT_TRUE(compile_src(always_fail, &prog, &m), "compile unsafe machine");
+    ASSERT_TRUE(!sim_verify_always(&prog, &m),
+                "assert always detects unsafe state via BFS counterexample");
+    machine_free(&m);
+    program_free(&prog);
+
+    const char *always_nonbool =
+        "machine bad_always\n"
+        "reg x : 0..2 = 0\n"
+        "assert always x + 1\n";
+    ASSERT_TRUE(!compile_src(always_nonbool, &prog, &m), "reject non-boolean assert always");
+}
+
 int main(void) {
     test_wrap_range_and_checked_math();
     test_lexer_tokens_and_lines();
@@ -630,6 +726,7 @@ int main(void) {
     test_regex_nfa_and_dfa();
     test_match_registers_and_bfs();
     test_edge_cases_and_errors();
+    test_phase4_extensions();
 
     printf("Unit tests: %d checks, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

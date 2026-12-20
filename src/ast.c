@@ -50,6 +50,11 @@ void program_free(Program *prog) {
 
     for (size_t i = 0; i < prog->reg_count; i++) {
         free(prog->regs[i].name);
+        free(prog->regs[i].init_ident);
+        for (size_t v = 0; v < prog->regs[i].enum_count; v++) {
+            free(prog->regs[i].enum_vals[v]);
+        }
+        free(prog->regs[i].enum_vals);
         free(prog->regs[i].pattern);
     }
     free(prog->regs);
@@ -124,6 +129,7 @@ void expr_free(Expr *e) {
     switch (e->kind) {
         case EXPR_INT:
         case EXPR_BOOL:
+        case EXPR_ENUM:
             break;
         case EXPR_VAR:
             free(e->as.var.name);
