@@ -85,7 +85,20 @@ if ! grep -q "after 6 steps, state machine finished successfully at state 1$" <<
 fi
 echo "PASS  e2e turnstile_repeat (repeat + assert final -> 6 steps, state 1)"
 
-# 4. Failing compile or failed assert must report line number and write no outputs
+# 4. Regex match lock e2e
+mkdir -p "$TMP/lock"
+cp "$ROOT/tests/cases/secret_lock.fsl" "$TMP/lock/secret_lock.fsl"
+"$FSLC" "$TMP/lock/secret_lock.fsl"
+lock_out="$("$FSM" "$TMP/lock/secret_lock.fsm" "$TMP/lock/secret_lock.inputs")"
+end_state="$(sed -n 's/.*finished successfully at state \([0-9][0-9]*\)$/\1/p' <<<"$lock_out")"
+if [ -z "$end_state" ] || ! grep -q "^${end_state} code=true unlocked=true$" "$TMP/lock/secret_lock.map"; then
+    echo "FAIL: secret_lock did not end in code=true unlocked=true (state=$end_state)"
+    cat "$TMP/lock/secret_lock.map"
+    exit 1
+fi
+echo "PASS  e2e secret_lock (match /.*aba/ -> state $end_state on fsm)"
+
+# 5. Failing compile or failed assert must report line number and write no outputs
 cat > "$TMP/bad.fsl" <<'EOF'
 machine turnstile
 reg credit : 0..1 = 99
@@ -125,3 +138,37 @@ if [ -e "$TMP/freshbad.fsm" ] || [ -e "$TMP/freshbad.inputs" ] || [ -e "$TMP/fre
     exit 1
 fi
 echo "PASS  e2e failed compile/assert reports line number and writes no outputs"
+
+# 6. CLI edge cases: no args, missing file, directory input, relative CWD file, no-run machine, >100 transitions
+if "$FSLC" 2>/dev/null || "$FSLC" "$TMP/does_not_exist.fsl" 2>/dev/null || "$FSLC" "$TMP" 2>/dev/null; then
+    echo "FAIL: expected CLI error on bad args/missing file/directory"
+    exit 1
+fi
+
+mkdir -p "$TMP/cwd"
+cat > "$TMP/cwd/norun.fsl" <<'EOF'
+machine norun
+reg x : 0..1 = 0
+on a { x = x + 1 }
+EOF
+(cd "$TMP/cwd" && "$FSLC" norun.fsl)
+norun_out="$("$FSM" "$TMP/cwd/norun.fsm" "$TMP/cwd/norun.inputs")"
+if ! grep -q "after 0 steps, state machine finished successfully at state 0$" <<<"$norun_out"; then
+    echo "FAIL: unexpected no-run simulator output: $norun_out"
+    exit 1
+fi
+
+cat > "$TMP/cwd/toobig.fsl" <<'EOF'
+machine toobig
+reg x : 0..100 = 0
+on a { x = x + 1 }
+EOF
+if "$FSLC" "$TMP/cwd/toobig.fsl" 2>/dev/null; then
+    echo "FAIL: expected >100 transitions to fail"
+    exit 1
+fi
+if [ -e "$TMP/cwd/toobig.fsm" ] || [ -e "$TMP/cwd/toobig.dot" ]; then
+    echo "FAIL: >100 transitions wrote output files"
+    exit 1
+fi
+echo "PASS  e2e CLI errors, relative CWD path, no-run machine, and >100 transition guard"

@@ -10,6 +10,7 @@ void program_init(Program *prog) {
     prog->regs = NULL;
     prog->reg_count = 0;
     prog->reg_capacity = 0;
+    prog->match_count = 0;
 
     prog->handlers = NULL;
     prog->handler_count = 0;
@@ -49,6 +50,7 @@ void program_free(Program *prog) {
 
     for (size_t i = 0; i < prog->reg_count; i++) {
         free(prog->regs[i].name);
+        free(prog->regs[i].pattern);
     }
     free(prog->regs);
 

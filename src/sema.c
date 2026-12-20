@@ -1,5 +1,6 @@
 #include "sema.h"
 #include "common.h"
+#include "regex.h"
 
 #include <string.h>
 
@@ -27,7 +28,10 @@ static bool check_expr(const Program *prog, Expr *e) {
                 return false;
             }
             e->as.var.reg_idx = idx;
-            e->inferred_type = prog->regs[idx].kind == REG_BOOL ? VAL_BOOL : VAL_INT;
+            e->inferred_type =
+                (prog->regs[idx].kind == REG_BOOL || prog->regs[idx].kind == REG_MATCH)
+                    ? VAL_BOOL
+                    : VAL_INT;
             return true;
         }
         case EXPR_UNARY:
@@ -108,6 +112,11 @@ static bool check_stmt(const Program *prog, Stmt *s) {
                 fsl_error(s->line, "undeclared register '%s'", s->as.assign.target);
                 return false;
             }
+            if (prog->regs[idx].kind == REG_MATCH) {
+                fsl_error(s->line, "cannot assign to read-only match register '%s'",
+                          s->as.assign.target);
+                return false;
+            }
             s->as.assign.reg_idx = idx;
             if (!check_expr(prog, s->as.assign.value)) {
                 return false;
@@ -179,7 +188,12 @@ bool analyze_program(Program *prog) {
                 return false;
             }
         }
-        if (r->kind == REG_BOOL) {
+        if (r->kind == REG_MATCH) {
+            if (!regex_validate(r->pattern, r->line)) {
+                return false;
+            }
+            r->match_idx = (int)(prog->match_count++);
+        } else if (r->kind == REG_BOOL) {
             if (!r->init_is_bool) {
                 fsl_error(r->line, "cannot initialize bool register '%s' with numeric value",
                           r->name);

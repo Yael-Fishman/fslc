@@ -14,7 +14,8 @@ typedef enum {
 
 typedef enum {
     REG_RANGE,
-    REG_BOOL
+    REG_BOOL,
+    REG_MATCH
 } RegKind;
 
 typedef struct Expr Expr;
@@ -82,6 +83,8 @@ typedef struct {
     int64_t high;
     int64_t init_val;
     bool init_is_bool; /* Tracks whether initializer syntax was true/false vs int */
+    char *pattern;     /* Raw pattern string for REG_MATCH */
+    int match_idx;     /* 0..match_count-1 for REG_MATCH, -1 otherwise */
 } RegDecl;
 
 typedef struct {
@@ -127,6 +130,7 @@ typedef struct {
     RegDecl *regs;
     size_t reg_count;
     size_t reg_capacity;
+    size_t match_count;
 
     HandlerDecl *handlers;
     size_t handler_count;

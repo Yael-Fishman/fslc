@@ -4,6 +4,7 @@
 #include "../src/lexer.h"
 #include "../src/machine.h"
 #include "../src/parser.h"
+#include "../src/regex.h"
 #include "../src/sema.h"
 #include "../src/sim.h"
 
@@ -369,6 +370,255 @@ static void test_nested_repeat_and_assert_final(void) {
     program_free(&prog);
 }
 
+static bool dfa_accepts_str(const RegexDfa *dfa, const char *alphabet,
+                            size_t letter_count, const char *s) {
+    int state = 0;
+    for (const char *p = s; *p != '\0'; p++) {
+        int a_idx = -1;
+        for (size_t i = 0; i < letter_count; i++) {
+            if (alphabet[i] == *p) {
+                a_idx = (int)i;
+                break;
+            }
+        }
+        if (a_idx < 0) {
+            return false;
+        }
+        state = dfa->trans[(size_t)state * letter_count + (size_t)a_idx];
+    }
+    return dfa->is_accept[state];
+}
+
+static void test_regex_nfa_and_dfa(void) {
+    const char alpha[] = {'a', 'b', 'c'};
+    RegexNfa nfa;
+    RegexDfa dfa;
+
+    /* 1. /.*abc/ */
+    ASSERT_TRUE(regex_compile_nfa(".*abc", 1, &nfa), "compile .*abc NFA");
+    ASSERT_TRUE(regex_nfa_to_dfa(&nfa, alpha, 3, &dfa), "convert .*abc DFA");
+    ASSERT_TRUE(!dfa_accepts_str(&dfa, alpha, 3, ""), ".*abc rejects empty");
+    ASSERT_TRUE(!dfa_accepts_str(&dfa, alpha, 3, "ab"), ".*abc rejects ab");
+    ASSERT_TRUE(dfa_accepts_str(&dfa, alpha, 3, "abc"), ".*abc accepts abc");
+    ASSERT_TRUE(dfa_accepts_str(&dfa, alpha, 3, "bbabc"), ".*abc accepts bbabc");
+    ASSERT_TRUE(!dfa_accepts_str(&dfa, alpha, 3, "abca"), ".*abc rejects abca");
+    regex_dfa_free(&dfa);
+    regex_nfa_free(&nfa);
+
+    /* 2. /(ab|c)+a?/ */
+    ASSERT_TRUE(regex_compile_nfa("(ab|c)+a?", 1, &nfa), "compile (ab|c)+a? NFA");
+    ASSERT_TRUE(regex_nfa_to_dfa(&nfa, alpha, 3, &dfa), "convert (ab|c)+a? DFA");
+    ASSERT_TRUE(!dfa_accepts_str(&dfa, alpha, 3, ""), "(ab|c)+a? rejects empty");
+    ASSERT_TRUE(dfa_accepts_str(&dfa, alpha, 3, "c"), "(ab|c)+a? accepts c");
+    ASSERT_TRUE(dfa_accepts_str(&dfa, alpha, 3, "aba"), "(ab|c)+a? accepts aba");
+    ASSERT_TRUE(dfa_accepts_str(&dfa, alpha, 3, "cabca"), "(ab|c)+a? accepts cabca");
+    ASSERT_TRUE(!dfa_accepts_str(&dfa, alpha, 3, "aa"), "(ab|c)+a? rejects aa");
+    regex_dfa_free(&dfa);
+    regex_nfa_free(&nfa);
+
+    /* 3. Empty pattern // and empty branch /(a|)/ */
+    ASSERT_TRUE(regex_compile_nfa("", 1, &nfa), "compile empty regex");
+    ASSERT_TRUE(regex_nfa_to_dfa(&nfa, alpha, 3, &dfa), "convert empty DFA");
+    ASSERT_TRUE(dfa_accepts_str(&dfa, alpha, 3, ""), "// accepts empty string");
+    ASSERT_TRUE(!dfa_accepts_str(&dfa, alpha, 3, "a"), "// rejects non-empty");
+    regex_dfa_free(&dfa);
+    regex_nfa_free(&nfa);
+
+    ASSERT_TRUE(regex_compile_nfa("(a|)", 1, &nfa), "compile (a|) NFA");
+    ASSERT_TRUE(regex_nfa_to_dfa(&nfa, alpha, 3, &dfa), "convert (a|) DFA");
+    ASSERT_TRUE(dfa_accepts_str(&dfa, alpha, 3, ""), "(a|) accepts empty");
+    ASSERT_TRUE(dfa_accepts_str(&dfa, alpha, 3, "a"), "(a|) accepts a");
+    ASSERT_TRUE(!dfa_accepts_str(&dfa, alpha, 3, "b"), "(a|) rejects b");
+    regex_dfa_free(&dfa);
+    regex_nfa_free(&nfa);
+
+    /* 4. Multi-word bitset (>64 NFA states) */
+    char long_pat[41];
+    for (int i = 0; i < 40; i++) {
+        long_pat[i] = (char)('a' + (i % 3));
+    }
+    long_pat[40] = '\0';
+    ASSERT_TRUE(regex_compile_nfa(long_pat, 1, &nfa), "compile 80-state NFA (>64)");
+    ASSERT_TRUE(nfa.count >= 80, "NFA has >= 80 states requiring 2 uint64_t words");
+    ASSERT_TRUE(regex_nfa_to_dfa(&nfa, alpha, 3, &dfa), "convert 80-state NFA to DFA");
+    ASSERT_TRUE(dfa_accepts_str(&dfa, alpha, 3, long_pat), "multi-word DFA accepts exact 40-char match");
+    ASSERT_TRUE(!dfa_accepts_str(&dfa, alpha, 3, "abc"), "multi-word DFA rejects short input");
+    regex_dfa_free(&dfa);
+    regex_nfa_free(&nfa);
+
+    /* 5. Invalid regex syntax rejections */
+    const char *bad_patterns[] = {
+        "*a", "+a", "?a", "a**", "a+?", "(ab", "ab)", "a[b]", "a b", "A", "a|+",
+    };
+    size_t bn = sizeof(bad_patterns) / sizeof(bad_patterns[0]);
+    for (size_t i = 0; i < bn; i++) {
+        ASSERT_TRUE(!regex_validate(bad_patterns[i], 1), "invalid regex rejected");
+    }
+}
+
+static void test_match_registers_and_bfs(void) {
+    Program prog;
+    FsmMachine m;
+    char *inputs = NULL;
+
+    /* Pre-handler update timing + distinct states with identical .map values */
+    const char *src =
+        "machine lock\n"
+        "match code /.*abc/\n"
+        "reg unlocked : bool = false\n"
+        "on c { if code { unlocked = true } }\n"
+        "run \"abc\"\n"
+        "assert final code && unlocked\n";
+    ASSERT_TRUE(compile_src(src, &prog, &m), "compile match lock");
+    ASSERT_TRUE(m.letter_count == 3 &&
+                    m.alphabet[0] == 'a' && m.alphabet[1] == 'b' && m.alphabet[2] == 'c',
+                "alphabet collects a, b, c from match pattern");
+    ASSERT_TRUE(m.state_count > 2,
+                "states with identical code=false stay distinct by DFA progress");
+    ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand match lock run");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs),
+                "match updates before 'on c' handler so unlocked becomes true");
+    free(inputs);
+    machine_free(&m);
+    program_free(&prog);
+
+    /* Nullable pattern (a*) starts true at State 0 */
+    const char *nullable_src =
+        "machine nullable\n"
+        "match m /a*/\n"
+        "run \"\"\n"
+        "assert final m == true\n";
+    ASSERT_TRUE(compile_src(nullable_src, &prog, &m), "compile nullable match");
+    ASSERT_TRUE(m.states[0].reg_vals[0] == 1, "match /a*/ starts true at state 0");
+    ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand nullable run");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs), "nullable assert passes on empty run");
+    free(inputs);
+    machine_free(&m);
+    program_free(&prog);
+
+    /* Read-only assignment and invalid regex must be rejected */
+    const char *ro_src =
+        "machine ro\n"
+        "match m /a/\n"
+        "on a { m = false }\n";
+    ASSERT_TRUE(!compile_src(ro_src, &prog, &m), "reject assignment to read-only match");
+
+    const char *bad_re_src =
+        "machine badre\n"
+        "match m /a**/\n";
+    ASSERT_TRUE(!compile_src(bad_re_src, &prog, &m), "reject invalid regex in match");
+
+    /* Duplicate reg/match name collision and multi-match interaction */
+    const char *dup_match_src =
+        "machine dupm\n"
+        "reg m : bool = false\n"
+        "match m /a/\n";
+    ASSERT_TRUE(!compile_src(dup_match_src, &prog, &m), "reject duplicate reg/match name");
+
+    const char *multi_match_src =
+        "machine mm\n"
+        "match m1 /a+/\n"
+        "match m2 /.*b/\n"
+        "reg hit : bool = false\n"
+        "on b { if m1 != m2 { hit = true } }\n"
+        "run \"ab\"\n"
+        "assert final !m1 && m2 && hit\n";
+    ASSERT_TRUE(compile_src(multi_match_src, &prog, &m), "compile multi-match");
+    ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand multi-match");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs), "multi-match comparison works");
+    free(inputs);
+    machine_free(&m);
+    program_free(&prog);
+}
+
+static void test_edge_cases_and_errors(void) {
+    TokenList toks;
+    Program prog;
+    FsmMachine m;
+    char *inputs = NULL;
+
+    /* Lexer errors: unterminated string, unterminated regex, int overflow, bad chars */
+    const char *lex_bad[] = {
+        "machine bad\nrun \"abc\n",
+        "machine bad\nmatch m /abc\n",
+        "machine bad\nreg x : 0..99999999999999999999999 = 0\n",
+        "machine bad\nreg x : 0..1 = 0\non a { x = 1 @ 2 }\n",
+        "machine bad\nreg x : bool = true\non a { if x & true { x = false } }\n",
+        "machine bad\nreg x : bool = true\non a { if x | true { x = false } }\n",
+    };
+    for (size_t i = 0; i < sizeof(lex_bad) / sizeof(lex_bad[0]); i++) {
+        ASSERT_TRUE(!lex_source(lex_bad[i], &toks), "lexer rejects malformed input");
+        token_list_free(&toks);
+    }
+
+    /* Empty alphabet regex, epsilon cycles, empty branches, semicolons, EOF comment */
+    const char *empty_alpha_re =
+        "machine ea\n"
+        "match m /.* /\n";
+    ASSERT_TRUE(!compile_src(empty_alpha_re, &prog, &m), "space in regex rejected");
+
+    RegexNfa nfa;
+    RegexDfa dfa;
+    ASSERT_TRUE(regex_compile_nfa("(a*)*", 1, &nfa), "compile (a*)* epsilon cycle");
+    ASSERT_TRUE(regex_nfa_to_dfa(&nfa, NULL, 0, &dfa), "DFA with empty alphabet succeeds");
+    ASSERT_TRUE(dfa.state_count == 1 && dfa.is_accept[0], "empty alphabet accepts empty input");
+    regex_dfa_free(&dfa);
+    regex_nfa_free(&nfa);
+
+    const char alpha_ab[] = {'a', 'b'};
+    ASSERT_TRUE(regex_compile_nfa("()*", 1, &nfa), "compile ()* epsilon cycle");
+    ASSERT_TRUE(regex_nfa_to_dfa(&nfa, alpha_ab, 2, &dfa), "convert ()* DFA");
+    ASSERT_TRUE(dfa_accepts_str(&dfa, alpha_ab, 2, ""), "()* accepts empty");
+    ASSERT_TRUE(!dfa_accepts_str(&dfa, alpha_ab, 2, "a"), "()* rejects 'a'");
+    regex_dfa_free(&dfa);
+    regex_nfa_free(&nfa);
+
+    ASSERT_TRUE(regex_compile_nfa("a|", 1, &nfa), "compile a| empty branch");
+    ASSERT_TRUE(regex_nfa_to_dfa(&nfa, alpha_ab, 2, &dfa), "convert a| DFA");
+    ASSERT_TRUE(dfa_accepts_str(&dfa, alpha_ab, 2, "") &&
+                    dfa_accepts_str(&dfa, alpha_ab, 2, "a") &&
+                    !dfa_accepts_str(&dfa, alpha_ab, 2, "b"),
+                "a| matches '' and 'a' only");
+    regex_dfa_free(&dfa);
+    regex_nfa_free(&nfa);
+
+    /* Semicolon separators, empty handler block, EOF comment without newline */
+    const char *semi_src =
+        "machine semi; reg x : 0..2 = 0; on a {}; on b { x = x + 1; }; run \"ab\"; assert final x == 1 # eof comment";
+    ASSERT_TRUE(compile_src(semi_src, &prog, &m), "compile semicolon + empty block + EOF comment");
+    ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand semi run");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs), "semi assert passes");
+    free(inputs);
+    machine_free(&m);
+    program_free(&prog);
+
+    /* Subtraction overflow, unary INT64_MIN negation overflow, short-circuit skips overflow */
+    const char *arith_src =
+        "machine arith\n"
+        "reg x : 0..10 = 0\n"
+        "reg b : bool = false\n"
+        "on a { x = -9223372036854775807 - 2 }\n"
+        "on b { if false && (9223372036854775807 + 1 == 0) { x = 1 } else { x = 2 } }\n"
+        "on c { if true || (9223372036854775807 + 1 == 0) { x = 3 } }\n";
+    ASSERT_TRUE(lex_source(arith_src, &toks), "lex arith");
+    ASSERT_TRUE(parse_program(&toks, &prog), "parse arith");
+    token_list_free(&toks);
+    ASSERT_TRUE(analyze_program(&prog), "sema arith");
+
+    int64_t regs[2] = {0, 0};
+    ASSERT_TRUE(!exec_stmt(&prog, prog.handlers[0].body, regs), "subtraction overflow caught");
+    ASSERT_TRUE(exec_stmt(&prog, prog.handlers[1].body, regs) && regs[0] == 2,
+                "&& short-circuits overflowing RHS");
+    ASSERT_TRUE(exec_stmt(&prog, prog.handlers[2].body, regs) && regs[0] == 3,
+                "|| short-circuits overflowing RHS");
+    program_free(&prog);
+
+    Expr *neg_min = expr_unary(TOK_MINUS, expr_int(INT64_MIN, 1), 1);
+    int64_t out_val = 0;
+    ASSERT_TRUE(!eval_expr(NULL, neg_min, NULL, &out_val), "unary '-' on INT64_MIN caught");
+    expr_free(neg_min);
+}
+
 int main(void) {
     test_wrap_range_and_checked_math();
     test_lexer_tokens_and_lines();
@@ -377,6 +627,9 @@ int main(void) {
     test_transition_limit_100_vs_101();
     test_sema_and_syntax_rejections();
     test_nested_repeat_and_assert_final();
+    test_regex_nfa_and_dfa();
+    test_match_registers_and_bfs();
+    test_edge_cases_and_errors();
 
     printf("Unit tests: %d checks, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

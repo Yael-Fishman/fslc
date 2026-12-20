@@ -16,7 +16,7 @@ static char *make_path(const char *dir, size_t dir_len, const char *prefix,
 }
 
 static bool write_reg_binding(FILE *fp, const RegDecl *r, int64_t val) {
-    if (r->kind == REG_BOOL) {
+    if (r->kind == REG_BOOL || r->kind == REG_MATCH) {
         return fprintf(fp, "%s=%s", r->name, val ? "true" : "false") >= 0;
     }
     return fprintf(fp, "%s=%lld", r->name, (long long)val) >= 0;
@@ -132,6 +132,11 @@ static bool stage_write(const char *tmp_path, const Program *prog, const FsmMach
     return true;
 }
 
+/*
+ * Output emission is staged to temporary files in the target directory and
+ * checked through fclose() before renaming, so write failures never corrupt
+ * existing output files from an earlier compilation.
+ */
 bool emit_outputs(const char *input_path, const Program *prog, const FsmMachine *m,
                   const char *inputs) {
     const char *slash = strrchr(input_path, '/');

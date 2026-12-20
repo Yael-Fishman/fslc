@@ -2,6 +2,7 @@
 #include "common.h"
 
 bool eval_expr(const Program *prog, const Expr *e, const int64_t *regs, int64_t *out_val) {
+    (void)prog;
     switch (e->kind) {
         case EXPR_INT:
             *out_val = e->as.int_val;

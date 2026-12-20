@@ -12,6 +12,7 @@ LIB_SRCS = \
 	$(SRC_DIR)/ast.c \
 	$(SRC_DIR)/parser.c \
 	$(SRC_DIR)/sema.c \
+	$(SRC_DIR)/regex.c \
 	$(SRC_DIR)/eval.c \
 	$(SRC_DIR)/machine.c \
 	$(SRC_DIR)/sim.c \

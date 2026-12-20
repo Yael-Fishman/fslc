@@ -331,6 +331,7 @@ static bool parse_reg_decl(Parser *p, Program *prog) {
     RegDecl decl = {0};
     decl.name = fsl_strndup(name_tok->start, name_tok->length);
     decl.line = kw->line;
+    decl.match_idx = -1;
 
     if (match_tok(p, TOK_BOOL)) {
         decl.kind = REG_BOOL;
@@ -369,6 +370,27 @@ static bool parse_reg_decl(Parser *p, Program *prog) {
         return false;
     }
 
+    program_add_reg(prog, decl);
+    return expect_sep_or_eof(p);
+}
+
+static bool parse_match_decl(Parser *p, Program *prog) {
+    const Token *kw = advance(p); /* 'match' */
+    const Token *name_tok = cur(p);
+    if (!expect(p, TOK_IDENT, "expected register name after 'match'")) {
+        return false;
+    }
+    const Token *re_tok = cur(p);
+    if (!expect(p, TOK_REGEX, "expected /pattern/ after match register name")) {
+        return false;
+    }
+
+    RegDecl decl = {0};
+    decl.name = fsl_strndup(name_tok->start, name_tok->length);
+    decl.kind = REG_MATCH;
+    decl.line = kw->line;
+    decl.pattern = fsl_strndup(re_tok->start, re_tok->length);
+    decl.match_idx = -1;
     program_add_reg(prog, decl);
     return expect_sep_or_eof(p);
 }
@@ -532,6 +554,8 @@ bool parse_program(const TokenList *tokens, Program *out_prog) {
         bool ok = false;
         if (at(&p, TOK_REG)) {
             ok = parse_reg_decl(&p, out_prog);
+        } else if (at(&p, TOK_MATCH)) {
+            ok = parse_match_decl(&p, out_prog);
         } else if (at(&p, TOK_ON)) {
             ok = parse_handler(&p, out_prog);
         } else if (at(&p, TOK_RUN)) {

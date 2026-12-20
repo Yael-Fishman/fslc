@@ -11,6 +11,7 @@
 
 typedef struct {
     int64_t *reg_vals; /* Array of length prog->reg_count */
+    int *dfa_states;   /* Current DFA state per match register (len prog->match_count) */
     int parent_state;  /* -1 for state 0 */
     char parent_char;  /* '\0' for state 0 */
 } MachineState;

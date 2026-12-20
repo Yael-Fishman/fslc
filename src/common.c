@@ -47,34 +47,54 @@ char *fsl_strndup(const char *s, size_t len) {
     return copy;
 }
 
+#define MAX_SOURCE_BYTES (16 * 1024 * 1024)
+
 char *fsl_read_file(const char *path, size_t *out_len) {
     FILE *fp = fopen(path, "rb");
     if (!fp) {
         return NULL;
     }
-    if (fseek(fp, 0, SEEK_END) != 0) {
-        fclose(fp);
-        return NULL;
-    }
-    long sz = ftell(fp);
-    if (sz < 0) {
-        fclose(fp);
-        return NULL;
-    }
-    rewind(fp);
 
-    size_t len = (size_t)sz;
-    char *buf = xmalloc(len + 1);
-    size_t nread = fread(buf, 1, len, fp);
-    if (nread != len && ferror(fp)) {
+    /*
+     * Read incrementally instead of using fseek/ftell so directories or
+     * non-seekable streams on Linux fail cleanly rather than returning LONG_MAX.
+     */
+    size_t cap = 4096;
+    size_t len = 0;
+    char *buf = xmalloc(cap);
+
+    for (;;) {
+        if (len + 4096 + 1 > cap) {
+            if (cap > MAX_SOURCE_BYTES) {
+                free(buf);
+                fclose(fp);
+                return NULL;
+            }
+            cap *= 2;
+            buf = xrealloc(buf, cap);
+        }
+        size_t n = fread(buf + len, 1, 4096, fp);
+        if (n == 0) {
+            break;
+        }
+        if (memchr(buf + len, '\0', n) != NULL) {
+            free(buf);
+            fclose(fp);
+            return NULL;
+        }
+        len += n;
+    }
+
+    if (ferror(fp)) {
         free(buf);
         fclose(fp);
         return NULL;
     }
-    buf[nread] = '\0';
+
+    buf[len] = '\0';
     fclose(fp);
     if (out_len) {
-        *out_len = nread;
+        *out_len = len;
     }
     return buf;
 }
