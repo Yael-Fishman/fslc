@@ -2,6 +2,7 @@
 #define SIM_H
 
 #include "ast.h"
+#include "common.h"
 #include "machine.h"
 
 #include <stdbool.h>
@@ -10,10 +11,10 @@
 bool expand_run_inputs(const Program *prog, char **out_inputs);
 
 /* Checks all 'assert always' invariants across every reachable BFS state. */
-bool sim_verify_always(const Program *prog, const FsmMachine *m);
+FslExitCode sim_verify_always(const Program *prog, const FsmMachine *m);
 
 /* Simulates inputs on m, optionally printing execution trace, and checks 'assert final'. */
-bool sim_run_and_verify(const Program *prog, const FsmMachine *m, const char *inputs,
-                        bool trace);
+FslExitCode sim_run_and_verify(const Program *prog, const FsmMachine *m, const char *inputs,
+                               bool trace);
 
 #endif /* SIM_H */

@@ -4,20 +4,24 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+/* Thompson NFA state; sym == -1 denotes epsilon edges on out1/out2. */
 typedef struct {
     int sym;  /* -1 = epsilon, '.' = wildcard, 'a'..'z' = literal */
     int out1; /* -1 if none */
     int out2; /* -1 if none (only used on epsilon splits) */
 } NfaState;
 
+/* Compiled Thompson NFA with single start and accept state indices. */
 typedef struct {
     NfaState *states;
     size_t count;
     size_t capacity;
     int start;
     int accept;
+    int line;
 } RegexNfa;
 
+/* Total deterministic finite automaton over a machine's sorted alphabet. */
 typedef struct {
     size_t state_count;
     size_t state_capacity;

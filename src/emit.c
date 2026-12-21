@@ -1,3 +1,6 @@
+/*
+ * Output file emitters for .fsm, .inputs, .map, and Graphviz .dot files.
+ */
 #include "emit.h"
 #include "common.h"
 
@@ -11,7 +14,11 @@ static char *make_path(const char *dir, size_t dir_len, const char *prefix,
     char *path = xmalloc(total);
     memcpy(path, dir, dir_len);
     size_t rest = total - dir_len;
-    snprintf(path + dir_len, rest, "%s%s%s", prefix, machine_name, ext);
+    int written = snprintf(path + dir_len, rest, "%s%s%s", prefix, machine_name, ext);
+    if (written < 0 || (size_t)written >= rest) {
+        free(path);
+        return NULL;
+    }
     return path;
 }
 
@@ -168,18 +175,26 @@ bool emit_outputs(const char *input_path, const Program *prog, const FsmMachine 
     for (int i = 0; i < 4; i++) {
         tmps[i] = make_path(dir, dir_len, ".fslc_tmp_", prog->machine_name, exts[i]);
         finals[i] = make_path(dir, dir_len, "", prog->machine_name, exts[i]);
+        if (!tmps[i] || !finals[i]) {
+            fsl_error(0, "failed constructing output file path");
+            ok = false;
+        }
     }
 
-    for (int i = 0; i < 4; i++) {
-        if (!stage_write(tmps[i], prog, m, inputs, i)) {
-            ok = false;
-            break;
+    if (ok) {
+        for (int i = 0; i < 4; i++) {
+            if (!stage_write(tmps[i], prog, m, inputs, i)) {
+                ok = false;
+                break;
+            }
         }
     }
 
     if (!ok) {
         for (int i = 0; i < 4; i++) {
-            remove(tmps[i]);
+            if (tmps[i]) {
+                remove(tmps[i]);
+            }
         }
     } else {
         for (int i = 0; i < 4; i++) {

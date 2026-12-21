@@ -1,3 +1,7 @@
+/*
+ * Simulation and verification: expands nested repeat blocks, checks `assert always`
+ * invariants with shortest BFS counterexamples, and runs `--trace` / `assert final`.
+ */
 #include "sim.h"
 #include "common.h"
 #include "emit.h"
@@ -14,6 +18,11 @@ static bool calc_item_len(const RunItem *item, size_t *out_len) {
         *out_len = strlen(item->as.str);
         return true;
     }
+    uint64_t count = (uint64_t)item->as.repeat.count;
+    if (count == 0) {
+        *out_len = 0;
+        return true;
+    }
     size_t body_len = 0;
     for (size_t i = 0; i < item->as.repeat.item_count; i++) {
         size_t part = 0;
@@ -27,8 +36,7 @@ static bool calc_item_len(const RunItem *item, size_t *out_len) {
         }
         body_len += part;
     }
-    uint64_t count = (uint64_t)item->as.repeat.count;
-    if (body_len == 0 || count == 0) {
+    if (body_len == 0) {
         *out_len = 0;
         return true;
     }
@@ -41,11 +49,29 @@ static bool calc_item_len(const RunItem *item, size_t *out_len) {
     return true;
 }
 
+static bool item_is_empty(const RunItem *item) {
+    if (item->kind == RUN_STR) {
+        return item->as.str[0] == '\0';
+    }
+    if (item->as.repeat.count == 0) {
+        return true;
+    }
+    for (size_t i = 0; i < item->as.repeat.item_count; i++) {
+        if (!item_is_empty(item->as.repeat.items[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void write_item(const RunItem *item, char **cursor) {
     if (item->kind == RUN_STR) {
         size_t len = strlen(item->as.str);
         memcpy(*cursor, item->as.str, len);
         *cursor += len;
+        return;
+    }
+    if (item_is_empty(item)) {
         return;
     }
     for (int64_t r = 0; r < item->as.repeat.count; r++) {
@@ -126,7 +152,7 @@ static void report_always_counterexample(const Program *prog, const FsmMachine *
     free(seq);
 }
 
-bool sim_verify_always(const Program *prog, const FsmMachine *m) {
+FslExitCode sim_verify_always(const Program *prog, const FsmMachine *m) {
     for (size_t s = 0; s < m->state_count; s++) {
         for (size_t i = 0; i < prog->assert_count; i++) {
             const AssertDecl *a = &prog->asserts[i];
@@ -135,19 +161,19 @@ bool sim_verify_always(const Program *prog, const FsmMachine *m) {
             }
             int64_t val = 0;
             if (!eval_expr(prog, a->expr, m->states[s].reg_vals, &val)) {
-                return false;
+                return FSL_ERR_LIMIT;
             }
             if (val == 0) {
                 report_always_counterexample(prog, m, s, a->line);
-                return false;
+                return FSL_ERR_ASSERT;
             }
         }
     }
-    return true;
+    return FSL_OK;
 }
 
-bool sim_run_and_verify(const Program *prog, const FsmMachine *m, const char *inputs,
-                        bool trace) {
+FslExitCode sim_run_and_verify(const Program *prog, const FsmMachine *m, const char *inputs,
+                               bool trace) {
     size_t state = 0;
     if (trace) {
         printf("[trace] step 0 (init): state 0");
@@ -164,7 +190,7 @@ bool sim_run_and_verify(const Program *prog, const FsmMachine *m, const char *in
         int a_idx = find_letter_index(m, *p);
         if (a_idx < 0) {
             fsl_error(prog->run_line, "input '%c' has no transition in machine", *p);
-            return false;
+            return FSL_ERR_ASSERT;
         }
         size_t next = (size_t)m->transitions[state * m->letter_count + (size_t)a_idx];
         if (trace) {
@@ -188,11 +214,11 @@ bool sim_run_and_verify(const Program *prog, const FsmMachine *m, const char *in
         final_asserts++;
         int64_t val = 0;
         if (!eval_expr(prog, a->expr, m->states[state].reg_vals, &val)) {
-            return false;
+            return FSL_ERR_LIMIT;
         }
         if (val == 0) {
             fsl_error(a->line, "assert final failed (machine ended in state %zu)", state);
-            return false;
+            return FSL_ERR_ASSERT;
         }
     }
 
@@ -201,5 +227,5 @@ bool sim_run_and_verify(const Program *prog, const FsmMachine *m, const char *in
                state, final_asserts);
     }
 
-    return true;
+    return FSL_OK;
 }

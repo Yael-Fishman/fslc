@@ -1,3 +1,7 @@
+/*
+ * Custom regular expression compiler: builds a Thompson NFA from /PATTERN/
+ * and converts it to a total DFA over the machine's alphabet via subset construction.
+ */
 #include "regex.h"
 #include "common.h"
 
@@ -16,10 +20,12 @@ typedef struct {
 } NfaFrag;
 
 #define MAX_DFA_STATES 4096
+#define MAX_REGEX_DEPTH 256
 
 typedef struct {
     const char *p;
     int line;
+    int depth;
     RegexNfa *nfa;
 } ReParser;
 
@@ -43,8 +49,16 @@ static bool is_quantifier(char c) {
 static bool parse_re_atom(ReParser *rp, NfaFrag *out) {
     char c = *rp->p;
     if (c == '(') {
+        if (rp->depth >= MAX_REGEX_DEPTH) {
+            fsl_error(rp->line, "regex parenthesis nesting exceeds maximum depth (%d)",
+                      MAX_REGEX_DEPTH);
+            return false;
+        }
         rp->p++;
-        if (!parse_re_alt(rp, out)) {
+        rp->depth++;
+        bool ok = parse_re_alt(rp, out);
+        rp->depth--;
+        if (!ok) {
             return false;
         }
         if (*rp->p != ')') {
@@ -93,6 +107,7 @@ static bool parse_re_piece(ReParser *rp, NfaFrag *out) {
     int s = nfa_add_state(rp->nfa, -1, -1, -1);
     int e = nfa_add_state(rp->nfa, -1, -1, -1);
 
+    /* Wire Thompson Kleene/optional transitions around the atom's single exit. */
     if (q == '*') {
         rp->nfa->states[s].out1 = atom.start;
         rp->nfa->states[s].out2 = e;
@@ -164,7 +179,8 @@ static bool parse_re_alt(ReParser *rp, NfaFrag *out) {
 
 bool regex_compile_nfa(const char *pattern, int line, RegexNfa *out_nfa) {
     memset(out_nfa, 0, sizeof(*out_nfa));
-    ReParser rp = {pattern, line, out_nfa};
+    out_nfa->line = line;
+    ReParser rp = {pattern, line, 0, out_nfa};
 
     NfaFrag root;
     if (!parse_re_alt(&rp, &root)) {
@@ -213,7 +229,8 @@ static bool bitset_test(const uint64_t *bits, size_t idx) {
     return (bits[idx / 64] & (1ULL << (idx % 64))) != 0;
 }
 
-static void epsilon_closure(const RegexNfa *nfa, uint64_t *bits, size_t nwords, int *stack) {
+/* Expands `bits` in place to include all NFA states reachable via epsilon edges. */
+static void epsilon_closure(const RegexNfa *nfa, uint64_t *bits, int *stack) {
     size_t sp = 0;
     for (size_t i = 0; i < nfa->count; i++) {
         if (bitset_test(bits, i)) {
@@ -236,7 +253,6 @@ static void epsilon_closure(const RegexNfa *nfa, uint64_t *bits, size_t nwords, 
             }
         }
     }
-    (void)nwords;
 }
 
 static int find_dfa_state(const uint64_t *sets, size_t count, size_t nwords,
@@ -285,7 +301,7 @@ bool regex_nfa_to_dfa(const RegexNfa *nfa, const char *alphabet, size_t letter_c
     int *stack = xmalloc((nfa->count > 0 ? nfa->count : 1) * sizeof(int));
 
     bitset_set(work, (size_t)nfa->start);
-    epsilon_closure(nfa, work, nwords, stack);
+    epsilon_closure(nfa, work, stack);
     add_dfa_state(out_dfa, &sets, nwords, work, nfa->accept);
 
     for (size_t d = 0; d < out_dfa->state_count; d++) {
@@ -306,11 +322,11 @@ bool regex_nfa_to_dfa(const RegexNfa *nfa, const char *alphabet, size_t letter_c
                 }
             }
 
-            epsilon_closure(nfa, work, nwords, stack);
+            epsilon_closure(nfa, work, stack);
             int target = find_dfa_state(sets, out_dfa->state_count, nwords, work);
             if (target < 0) {
                 if (out_dfa->state_count >= MAX_DFA_STATES) {
-                    fsl_error(0, "regex DFA exceeds %d states", MAX_DFA_STATES);
+                    fsl_error(nfa->line, "regex DFA exceeds %d states", MAX_DFA_STATES);
                     free(stack);
                     free(work);
                     free(sets);

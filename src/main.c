@@ -1,3 +1,8 @@
+/*
+ * CLI entry point for fslc: parses options (--trace), orchestrates the
+ * lex -> parse -> sema -> build_machine -> verify -> emit compilation pipeline,
+ * and returns a distinct FslExitCode through a single cleanup path.
+ */
 #include "ast.h"
 #include "common.h"
 #include "emit.h"
@@ -19,6 +24,14 @@ static void print_usage(const char *prog_name) {
 int main(int argc, char **argv) {
     bool trace = false;
     const char *input_path = NULL;
+    FslExitCode code = FSL_OK;
+
+    char *src = NULL;
+    TokenList tokens = {0};
+    Program prog;
+    program_init(&prog);
+    FsmMachine machine = {0};
+    char *inputs = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--trace") == 0) {
@@ -26,73 +39,65 @@ int main(int argc, char **argv) {
         } else if (argv[i][0] == '-') {
             fsl_error(0, "unknown option '%s'", argv[i]);
             print_usage(argv[0]);
-            return 1;
+            code = FSL_ERR_USAGE;
+            goto cleanup;
         } else if (input_path == NULL) {
             input_path = argv[i];
         } else {
             print_usage(argv[0]);
-            return 1;
+            code = FSL_ERR_USAGE;
+            goto cleanup;
         }
     }
 
     if (input_path == NULL) {
         print_usage(argv[0]);
-        return 1;
+        code = FSL_ERR_USAGE;
+        goto cleanup;
     }
 
-    char *src = fsl_read_file(input_path, NULL);
+    src = fsl_read_file(input_path, NULL);
     if (!src) {
         fsl_error(0, "could not open input file '%s'", input_path);
-        return 1;
+        code = FSL_ERR_IO;
+        goto cleanup;
     }
 
-    TokenList tokens;
-    if (!lex_source(src, &tokens)) {
-        token_list_free(&tokens);
-        free(src);
-        return 1;
-    }
-
-    Program prog;
-    if (!parse_program(&tokens, &prog)) {
-        token_list_free(&tokens);
-        free(src);
-        return 1;
+    if (!lex_source(src, &tokens) || !parse_program(&tokens, &prog)) {
+        code = FSL_ERR_SYNTAX;
+        goto cleanup;
     }
 
     if (!analyze_program(&prog)) {
-        program_free(&prog);
-        token_list_free(&tokens);
-        free(src);
-        return 1;
+        code = FSL_ERR_SEMA;
+        goto cleanup;
     }
 
-    FsmMachine machine;
-    if (!build_machine(&prog, &machine)) {
-        program_free(&prog);
-        token_list_free(&tokens);
-        free(src);
-        return 1;
+    if (!build_machine(&prog, &machine) || !expand_run_inputs(&prog, &inputs)) {
+        code = FSL_ERR_LIMIT;
+        goto cleanup;
     }
 
-    char *inputs = NULL;
-    if (!expand_run_inputs(&prog, &inputs)) {
-        machine_free(&machine);
-        program_free(&prog);
-        token_list_free(&tokens);
-        free(src);
-        return 1;
+    code = sim_verify_always(&prog, &machine);
+    if (code != FSL_OK) {
+        goto cleanup;
     }
 
-    bool ok = sim_verify_always(&prog, &machine) &&
-              sim_run_and_verify(&prog, &machine, inputs, trace) &&
-              emit_outputs(input_path, &prog, &machine, inputs);
+    code = sim_run_and_verify(&prog, &machine, inputs, trace);
+    if (code != FSL_OK) {
+        goto cleanup;
+    }
 
+    if (!emit_outputs(input_path, &prog, &machine, inputs)) {
+        code = FSL_ERR_IO;
+        goto cleanup;
+    }
+
+cleanup:
     free(inputs);
     machine_free(&machine);
     program_free(&prog);
     token_list_free(&tokens);
     free(src);
-
-    return ok ? 0 : 1;
+    return (int)code;
 }

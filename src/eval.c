@@ -1,3 +1,7 @@
+/*
+ * Pure AST evaluator: executes expressions (with checked 64-bit arithmetic and
+ * short-circuit logic) and statements (with wrap-around range assignment).
+ */
 #include "eval.h"
 #include "common.h"
 

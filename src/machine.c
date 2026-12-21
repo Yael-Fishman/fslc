@@ -1,3 +1,7 @@
+/*
+ * BFS state-space explorer: collects the sorted input alphabet, builds regex
+ * DFAs, updates match registers before handlers, and enforces <= 100 transitions.
+ */
 #include "machine.h"
 #include "common.h"
 #include "eval.h"
