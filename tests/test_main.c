@@ -297,7 +297,7 @@ static void test_nested_repeat_and_assert_final(void) {
     char *inputs = NULL;
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand spec repeat");
     ASSERT_TRUE(strcmp(inputs, "ccpcpp") == 0, "expanded run equals ccpcpp");
-    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false), "6 steps mod 6 ends with count == 0");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false) == FSL_OK, "6 steps mod 6 ends with count == 0");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -316,7 +316,7 @@ static void test_nested_repeat_and_assert_final(void) {
                 "repeat 0 { \"z\" } still includes 'z' in alphabet");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand nested repeat");
     ASSERT_TRUE(strcmp(inputs, "abbbabbb") == 0, "nested repeat expands to abbbabbb");
-    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false), "assert final passes on abbbabbb");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false) == FSL_OK, "assert final passes on abbbabbb");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -329,7 +329,7 @@ static void test_nested_repeat_and_assert_final(void) {
         "assert final x == 3\n";
     ASSERT_TRUE(compile_src(fail_assert_src, &prog, &m), "compile fail_assert");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand fail_assert");
-    ASSERT_TRUE(!sim_run_and_verify(&prog, &m, inputs, false), "assert final detects false outcome");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false) == FSL_ERR_ASSERT, "assert final detects false outcome");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -350,7 +350,7 @@ static void test_nested_repeat_and_assert_final(void) {
     ASSERT_TRUE(compile_src(empty_src, &prog, &m), "compile empty machine");
     ASSERT_TRUE(m.state_count == 1 && m.letter_count == 0, "empty machine has 1 state, 0 letters");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs) && inputs[0] == '\0', "empty run is \"\"");
-    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false), "empty sim succeeds");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false) == FSL_OK, "empty sim succeeds");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -364,7 +364,7 @@ static void test_nested_repeat_and_assert_final(void) {
         "assert final x == 1\n";
     ASSERT_TRUE(compile_src(multi_assert_fail, &prog, &m), "compile multi assert");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs) && inputs[0] == '\0', "empty run expands to \"\"");
-    ASSERT_TRUE(!sim_run_and_verify(&prog, &m, inputs, false), "second failing assert caught on state 0");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false) == FSL_ERR_ASSERT, "second failing assert caught on state 0");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -476,7 +476,7 @@ static void test_match_registers_and_bfs(void) {
     ASSERT_TRUE(m.state_count > 2,
                 "states with identical code=false stay distinct by DFA progress");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand match lock run");
-    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false),
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false) == FSL_OK,
                 "match updates before 'on c' handler so unlocked becomes true");
     free(inputs);
     machine_free(&m);
@@ -491,7 +491,7 @@ static void test_match_registers_and_bfs(void) {
     ASSERT_TRUE(compile_src(nullable_src, &prog, &m), "compile nullable match");
     ASSERT_TRUE(m.states[0].reg_vals[0] == 1, "match /a*/ starts true at state 0");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand nullable run");
-    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false), "nullable assert passes on empty run");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false) == FSL_OK, "nullable assert passes on empty run");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -525,7 +525,7 @@ static void test_match_registers_and_bfs(void) {
         "assert final !m1 && m2 && hit\n";
     ASSERT_TRUE(compile_src(multi_match_src, &prog, &m), "compile multi-match");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand multi-match");
-    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false), "multi-match comparison works");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false) == FSL_OK, "multi-match comparison works");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -587,7 +587,7 @@ static void test_edge_cases_and_errors(void) {
         "machine semi; reg x : 0..2 = 0; on a {}; on b { x = x + 1; }; run \"ab\"; assert final x == 1 # eof comment";
     ASSERT_TRUE(compile_src(semi_src, &prog, &m), "compile semicolon + empty block + EOF comment");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand semi run");
-    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false), "semi assert passes");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false) == FSL_OK, "semi assert passes");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -639,9 +639,9 @@ static void test_phase4_extensions(void) {
         "run \"a\"\n"
         "assert final outer == open && inner == closed\n";
     ASSERT_TRUE(compile_src(enum_ok, &prog, &m), "compile shared-name enum registers");
-    ASSERT_TRUE(sim_verify_always(&prog, &m), "assert always passes on safe enum machine");
+    ASSERT_TRUE(sim_verify_always(&prog, &m) == FSL_OK, "assert always passes on safe enum machine");
     ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand enum run");
-    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false), "enum assert final passes");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false) == FSL_OK, "enum assert final passes");
     free(inputs);
     machine_free(&m);
     program_free(&prog);
@@ -671,7 +671,7 @@ static void test_phase4_extensions(void) {
         "reg x : 0..2 = 2\n"
         "assert always x < 2\n";
     ASSERT_TRUE(compile_src(always_state0_fail, &prog, &m), "compile state 0 failing invariant");
-    ASSERT_TRUE(!sim_verify_always(&prog, &m), "assert always catches violation at state 0");
+    ASSERT_TRUE(sim_verify_always(&prog, &m) == FSL_ERR_ASSERT, "assert always catches violation at state 0");
     machine_free(&m);
     program_free(&prog);
 
@@ -682,7 +682,7 @@ static void test_phase4_extensions(void) {
         "on b { if m { alarm = true } }\n"
         "assert always !m || alarm\n";
     ASSERT_TRUE(compile_src(always_match, &prog, &m), "compile assert always with match");
-    ASSERT_TRUE(sim_verify_always(&prog, &m), "assert always holds alongside match register");
+    ASSERT_TRUE(sim_verify_always(&prog, &m) == FSL_OK, "assert always holds alongside match register");
     machine_free(&m);
     program_free(&prog);
     const char *always_norun_ok =
@@ -691,7 +691,7 @@ static void test_phase4_extensions(void) {
         "on a { if x < 2 { x = x + 1 } }\n"
         "assert always x <= 2\n";
     ASSERT_TRUE(compile_src(always_norun_ok, &prog, &m), "compile assert always without run");
-    ASSERT_TRUE(sim_verify_always(&prog, &m), "assert always passes without run");
+    ASSERT_TRUE(sim_verify_always(&prog, &m) == FSL_OK, "assert always passes without run");
     machine_free(&m);
     program_free(&prog);
 
@@ -703,7 +703,7 @@ static void test_phase4_extensions(void) {
         "on b { inner = open }\n"
         "assert always !(outer == open && inner == open)\n";
     ASSERT_TRUE(compile_src(always_fail, &prog, &m), "compile unsafe machine");
-    ASSERT_TRUE(!sim_verify_always(&prog, &m),
+    ASSERT_TRUE(sim_verify_always(&prog, &m) == FSL_ERR_ASSERT,
                 "assert always detects unsafe state via BFS counterexample");
     machine_free(&m);
     program_free(&prog);
@@ -713,6 +713,142 @@ static void test_phase4_extensions(void) {
         "reg x : 0..2 = 0\n"
         "assert always x + 1\n";
     ASSERT_TRUE(!compile_src(always_nonbool, &prog, &m), "reject non-boolean assert always");
+
+    /* Contextual `always` (usable as identifier), Allman-style `on a\n{...}`, and huge empty repeat */
+    const char *compat_src =
+        "machine always\n"
+        "reg always : bool = false\n"
+        "on a\n"
+        "{\n"
+        "  always = true\n"
+        "}\n"
+        "run repeat 9223372036854775807 { \"\" } \"a\"\n"
+        "assert always always == true || !always\n"
+        "assert final always\n";
+    ASSERT_TRUE(compile_src(compat_src, &prog, &m), "compile contextual always + Allman on + huge empty repeat");
+    ASSERT_TRUE(sim_verify_always(&prog, &m) == FSL_OK, "contextual assert always passes");
+    ASSERT_TRUE(expand_run_inputs(&prog, &inputs) && strcmp(inputs, "a") == 0,
+                "huge empty repeat finishes immediately as \"a\"");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false) == FSL_OK, "contextual assert final passes");
+    free(inputs);
+    machine_free(&m);
+    program_free(&prog);
+}
+
+static void test_deep_audit_edge_cases(void) {
+    Program prog;
+    FsmMachine m;
+    char *inputs = NULL;
+
+    /* 1. Multi-letter 100 vs 102 transition boundary (50*2 vs 51*2) */
+    const char *exact_50x2 =
+        "machine ok50x2\n"
+        "reg x : 0..49 = 0\n"
+        "on a { x = x + 1 }\n"
+        "on b { x = x }\n";
+    ASSERT_TRUE(compile_src(exact_50x2, &prog, &m), "50*2 = 100 transitions accepted");
+    ASSERT_TRUE(m.state_count == 50 && m.letter_count == 2, "50 states * 2 letters = 100");
+    machine_free(&m);
+    program_free(&prog);
+
+    const char *over_51x2 =
+        "machine fail51x2\n"
+        "reg x : 0..50 = 0\n"
+        "on a { x = x + 1 }\n"
+        "on b { x = x }\n";
+    ASSERT_TRUE(!compile_src(over_51x2, &prog, &m), "51*2 = 102 transitions rejected");
+
+    /* 2. Symmetric repeat 0 over huge inner repeat */
+    const char *sym_rep0 =
+        "machine sym\n"
+        "reg x : 0..1 = 0\n"
+        "on a { x = 1 }\n"
+        "run repeat 0 { repeat 100000000 { \"a\" } } \"a\"\n";
+    ASSERT_TRUE(compile_src(sym_rep0, &prog, &m), "compile symmetric repeat 0");
+    ASSERT_TRUE(expand_run_inputs(&prog, &inputs) && strcmp(inputs, "a") == 0,
+                "repeat 0 over huge repeat expands cleanly to \"a\"");
+    free(inputs);
+    machine_free(&m);
+    program_free(&prog);
+
+    /* 3. Additional parser/sema invalid cases */
+    const char *more_bad[] = {
+        "machine b\nreg x : 0..2 = 0\nrun \"A\"\n",
+        "machine b\nreg x : 0..2 = foo\n",
+        "machine b\nreg d : {a,} = a\n",
+        "machine b\nreg x : 0 2 = 0\n",
+        "machine b\nreg x : 0..1 = 0\non a { ; }\n",
+        "machine b\nassert x\n",
+        "machine b\nrun\nassert final true\n",
+    };
+    for (size_t i = 0; i < sizeof(more_bad) / sizeof(more_bad[0]); i++) {
+        ASSERT_TRUE(!compile_src(more_bad[i], &prog, &m), "additional syntax/sema rejection");
+    }
+
+    /* 4. Unbounded recursion depth protection (parser + regex) */
+    char deep_expr[700];
+    size_t pos = (size_t)snprintf(deep_expr, sizeof(deep_expr), "machine d\nreg x : 0..1 = 0\non a { if ");
+    for (int i = 0; i < 270; i++) {
+        deep_expr[pos++] = '(';
+    }
+    pos += (size_t)snprintf(deep_expr + pos, sizeof(deep_expr) - pos, "x == 0");
+    for (int i = 0; i < 270; i++) {
+        deep_expr[pos++] = ')';
+    }
+    snprintf(deep_expr + pos, sizeof(deep_expr) - pos, " { x = 1 } }\n");
+    ASSERT_TRUE(!compile_src(deep_expr, &prog, &m), "reject excessive paren nesting in parser");
+
+    char deep_re[600];
+    size_t rpos = 0;
+    for (int i = 0; i < 270; i++) {
+        deep_re[rpos++] = '(';
+    }
+    deep_re[rpos++] = 'a';
+    for (int i = 0; i < 270; i++) {
+        deep_re[rpos++] = ')';
+    }
+    deep_re[rpos] = '\0';
+    ASSERT_TRUE(!regex_validate(deep_re, 1), "reject excessive paren nesting in regex");
+
+    char deep_chain[1200];
+    size_t cpos = (size_t)snprintf(deep_chain, sizeof(deep_chain),
+                                   "machine c\nreg x : 0..1 = 0\non a { x = 1");
+    for (int i = 0; i < 270; i++) {
+        cpos += (size_t)snprintf(deep_chain + cpos, sizeof(deep_chain) - cpos, " + 1");
+    }
+    snprintf(deep_chain + cpos, sizeof(deep_chain) - cpos, " }\n");
+    ASSERT_TRUE(!compile_src(deep_chain, &prog, &m), "reject excessive flat binary chain depth");
+
+    /* 5. Runtime math overflow inside assert always / assert final returns FSL_ERR_LIMIT */
+    const char *assert_always_ovf =
+        "machine aovf\n"
+        "reg x : 0..10 = 1\n"
+        "assert always (x + 9223372036854775807 > 0)\n";
+    ASSERT_TRUE(compile_src(assert_always_ovf, &prog, &m), "compile assert always overflow test");
+    ASSERT_TRUE(sim_verify_always(&prog, &m) == FSL_ERR_LIMIT,
+                "assert always math overflow returns FSL_ERR_LIMIT");
+    machine_free(&m);
+    program_free(&prog);
+
+    const char *assert_final_ovf =
+        "machine fovf\n"
+        "reg x : 0..10 = 1\n"
+        "run \"\"\n"
+        "assert final (x + 9223372036854775807 > 0)\n";
+    ASSERT_TRUE(compile_src(assert_final_ovf, &prog, &m), "compile assert final overflow test");
+    ASSERT_TRUE(expand_run_inputs(&prog, &inputs), "expand fovf run");
+    ASSERT_TRUE(sim_run_and_verify(&prog, &m, inputs, false) == FSL_ERR_LIMIT,
+                "assert final math overflow returns FSL_ERR_LIMIT");
+    free(inputs);
+    machine_free(&m);
+    program_free(&prog);
+
+    /* 6. MAX_DFA_STATES (4096) overflow cleanly rejected during powerset construction */
+    const char *dfa_blowup =
+        "machine blowup\n"
+        "match m /.*a............/\n"
+        "on b {}\n";
+    ASSERT_TRUE(!compile_src(dfa_blowup, &prog, &m), "reject >4096 DFA states cleanly");
 }
 
 int main(void) {
@@ -727,6 +863,7 @@ int main(void) {
     test_match_registers_and_bfs();
     test_edge_cases_and_errors();
     test_phase4_extensions();
+    test_deep_audit_edge_cases();
 
     printf("Unit tests: %d checks, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

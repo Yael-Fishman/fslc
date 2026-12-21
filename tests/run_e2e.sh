@@ -98,14 +98,17 @@ if [ -z "$end_state" ] || ! grep -q "^${end_state} code=true unlocked=true$" "$T
 fi
 echo "PASS  e2e secret_lock (match /.*aba/ -> state $end_state on fsm)"
 
-# 5. Failing compile or failed assert must report line number and write no outputs
+# 5. Failing compile or failed assert must report line number, return distinct exit codes, and write no outputs
 cat > "$TMP/bad.fsl" <<'EOF'
 machine turnstile
 reg credit : 0..1 = 99
 EOF
-err_out="$("$FSLC" "$TMP/bad.fsl" 2>&1 || true)"
-if "$FSLC" "$TMP/bad.fsl" 2>/dev/null; then
-    echo "FAIL: expected bad.fsl to fail compilation"
+set +e
+err_out="$("$FSLC" "$TMP/bad.fsl" 2>&1)"
+bad_rc=$?
+set -e
+if [ "$bad_rc" -ne 4 ]; then
+    echo "FAIL: expected exit code 4 (semantic error) for bad.fsl, got $bad_rc"
     exit 1
 fi
 if ! grep -q "Error (line 2):" <<<"$err_out"; then
@@ -124,9 +127,12 @@ on a { x = x + 1 }
 run "a"
 assert final x == 0
 EOF
-assert_err="$("$FSLC" "$TMP/fresh_bad.fsl" 2>&1 || true)"
-if "$FSLC" "$TMP/fresh_bad.fsl" 2>/dev/null; then
-    echo "FAIL: expected fresh_bad.fsl to fail assertion"
+set +e
+assert_err="$("$FSLC" "$TMP/fresh_bad.fsl" 2>&1)"
+assert_rc=$?
+set -e
+if [ "$assert_rc" -ne 6 ]; then
+    echo "FAIL: expected exit code 6 (assertion failure), got $assert_rc"
     exit 1
 fi
 if ! grep -q "Error (line 5):" <<<"$assert_err"; then
@@ -137,11 +143,28 @@ if [ -e "$TMP/freshbad.fsm" ] || [ -e "$TMP/freshbad.inputs" ] || [ -e "$TMP/fre
     echo "FAIL: failing assert wrote output files"
     exit 1
 fi
-echo "PASS  e2e failed compile/assert reports line number and writes no outputs"
+echo "PASS  e2e failed compile/assert returns distinct exit codes and writes no outputs"
 
-# 6. CLI edge cases: no args, missing file, directory input, relative CWD file, no-run machine, >100 transitions
-if "$FSLC" 2>/dev/null || "$FSLC" "$TMP/does_not_exist.fsl" 2>/dev/null || "$FSLC" "$TMP" 2>/dev/null; then
-    echo "FAIL: expected CLI error on bad args/missing file/directory"
+# 6. CLI edge cases: usage (1), I/O (2), syntax (3), limit (5), relative CWD, no-run machine
+set +e
+"$FSLC" 2>/dev/null; usage_rc=$?
+"$FSLC" "$TMP/does_not_exist.fsl" 2>/dev/null; missing_rc=$?
+"$FSLC" "$TMP" 2>/dev/null; dir_rc=$?
+set -e
+if [ "$usage_rc" -ne 1 ] || [ "$missing_rc" -ne 2 ] || [ "$dir_rc" -ne 2 ]; then
+    echo "FAIL: expected usage=1, missing=2, dir=2 (got $usage_rc, $missing_rc, $dir_rc)"
+    exit 1
+fi
+
+cat > "$TMP/syn_bad.fsl" <<'EOF'
+machine synbad
+reg x : 0..1 =
+EOF
+set +e
+"$FSLC" "$TMP/syn_bad.fsl" 2>/dev/null; syn_rc=$?
+set -e
+if [ "$syn_rc" -ne 3 ]; then
+    echo "FAIL: expected exit code 3 (syntax error), got $syn_rc"
     exit 1
 fi
 
@@ -163,15 +186,84 @@ machine toobig
 reg x : 0..100 = 0
 on a { x = x + 1 }
 EOF
-if "$FSLC" "$TMP/cwd/toobig.fsl" 2>/dev/null; then
-    echo "FAIL: expected >100 transitions to fail"
+set +e
+"$FSLC" "$TMP/cwd/toobig.fsl" 2>/dev/null; limit_rc=$?
+set -e
+if [ "$limit_rc" -ne 5 ]; then
+    echo "FAIL: expected exit code 5 (transition limit), got $limit_rc"
     exit 1
 fi
 if [ -e "$TMP/cwd/toobig.fsm" ] || [ -e "$TMP/cwd/toobig.dot" ]; then
     echo "FAIL: >100 transitions wrote output files"
     exit 1
 fi
-echo "PASS  e2e CLI errors, relative CWD path, no-run machine, and >100 transition guard"
+
+# Additional exit code checks: assert math overflow (5), DFA explosion (5),
+# runaway repeat (5), output collision (2), and empty 0-transition machine on fsm.
+cat > "$TMP/cwd/assert_ovf.fsl" <<'EOF'
+machine assertovf
+reg x : 0..10 = 1
+assert always (x + 9223372036854775807 > 0)
+EOF
+set +e
+"$FSLC" "$TMP/cwd/assert_ovf.fsl" 2>/dev/null; ovf_rc=$?
+set -e
+if [ "$ovf_rc" -ne 5 ]; then
+    echo "FAIL: expected exit code 5 for assert math overflow, got $ovf_rc"
+    exit 1
+fi
+
+cat > "$TMP/cwd/dfa_blowup.fsl" <<'EOF'
+machine dfa_blowup
+match m /.*a............/
+on b {}
+EOF
+set +e
+"$FSLC" "$TMP/cwd/dfa_blowup.fsl" 2>/dev/null; dfa_rc=$?
+set -e
+if [ "$dfa_rc" -ne 5 ]; then
+    echo "FAIL: expected exit code 5 for >4096 DFA states, got $dfa_rc"
+    exit 1
+fi
+
+cat > "$TMP/cwd/repeat_big.fsl" <<'EOF'
+machine repbig
+reg x : 0..1 = 0
+on a { x = 1 }
+run repeat 1000000 { repeat 2 { "a" } }
+EOF
+set +e
+"$FSLC" "$TMP/cwd/repeat_big.fsl" 2>/dev/null; rep_rc=$?
+set -e
+if [ "$rep_rc" -ne 5 ]; then
+    echo "FAIL: expected exit code 5 for runaway repeat length, got $rep_rc"
+    exit 1
+fi
+
+mkdir -p "$TMP/dirblock/blocked.fsm"
+cat > "$TMP/dirblock/blocked.fsl" <<'EOF'
+machine blocked
+reg x : 0..1 = 0
+on a { x = 1 }
+EOF
+set +e
+"$FSLC" "$TMP/dirblock/blocked.fsl" 2>/dev/null; emit_rc=$?
+set -e
+if [ "$emit_rc" -ne 2 ] || [ -e "$TMP/dirblock/.fslc_tmp_blocked.fsm" ]; then
+    echo "FAIL: expected exit code 2 and temp cleanup when output target is a directory (got $emit_rc)"
+    exit 1
+fi
+
+cat > "$TMP/cwd/empty.fsl" <<'EOF'
+machine empty
+EOF
+"$FSLC" "$TMP/cwd/empty.fsl"
+empty_out="$("$FSM" "$TMP/cwd/empty.fsm" "$TMP/cwd/empty.inputs")"
+if ! grep -q "after 0 steps, state machine finished successfully at state 0$" <<<"$empty_out"; then
+    echo "FAIL: unexpected empty 0-transition simulator output: $empty_out"
+    exit 1
+fi
+echo "PASS  e2e CLI exit codes (1, 2, 3, 4, 5, 6), relative CWD, and edge machines"
 
 # 7. Phase 4 extensions e2e: enum registers + assert always + --trace + counterexample
 mkdir -p "$TMP/ext"
@@ -229,3 +321,26 @@ if "$FSLC" --trace "$TMP/fresh_bad.fsl" >/dev/null 2>&1 || [ -e "$TMP/freshbad.f
     exit 1
 fi
 echo "PASS  e2e Phase 4 extensions (enum, assert always, --trace, and counterexample)"
+
+# 8. Verify all 3 creative examples in examples/ compile and reach exact expected states on fsm
+mkdir -p "$TMP/examples"
+check_example() {
+    local name="$1" want_state="$2" want_map_line="$3"
+    cp "$ROOT/examples/$name.fsl" "$TMP/examples/$name.fsl"
+    "$FSLC" "$TMP/examples/$name.fsl"
+    local out
+    out="$("$FSM" "$TMP/examples/$name.fsm" "$TMP/examples/$name.inputs")"
+    if ! grep -q "finished successfully at state ${want_state}$" <<<"$out"; then
+        echo "FAIL: example $name ended in wrong state (wanted $want_state): $out"
+        exit 1
+    fi
+    if ! grep -q "^${want_state} ${want_map_line}$" "$TMP/examples/$name.map"; then
+        echo "FAIL: example $name .map mismatch at state $want_state"
+        cat "$TMP/examples/$name.map"
+        exit 1
+    fi
+}
+check_example airlock 0 "outer=closed inner=closed pressure=low"
+check_example escape_room 7 "code=false has_key=true stage=escaped"
+check_example tamagotchi 4 "mood=sleeping hunger=1 health=1"
+echo "PASS  e2e all 3 creative examples (airlock->0, escape_room->7, tamagotchi->4) on fsm"

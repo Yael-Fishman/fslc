@@ -10,7 +10,7 @@ This document defines the exact grammar, semantics, regex rules, and extension d
 - **Whitespace:** Spaces, tabs, and `\r` are skipped outside strings and regex literals.
 - **Newlines:** `\n` is emitted as `NEWLINE` so it can serve as a statement separator while still allowing multi-line `run` blocks and block formatting.
 - **Keywords:**
-  `machine`, `reg`, `match`, `on`, `if`, `else`, `run`, `repeat`, `assert`, `final`, `always`, `bool`, `true`, `false`
+  `machine`, `reg`, `match`, `on`, `if`, `else`, `run`, `repeat`, `assert`, `final`, `bool`, `true`, `false` (`always` is recognized contextually after `assert` so standard FSL identifiers named `always` remain valid)
 - **Identifiers (`IDENT`):** `[A-Za-z_][A-Za-z0-9_]*` (excluding keywords).
 - **Whole numbers (`INT`):** `[0-9]+` (parsed using `int64_t` with overflow checking).
 - **String literals (`STRING`):** `"..."` on a single line; contents must be lowercase letters `a`–`z`.
@@ -37,17 +37,17 @@ item         := reg_decl sep
 reg_decl     := "reg" IDENT ":" reg_type "=" init_val ;
 reg_type     := INT ".." INT
               | "bool"
-              | "{" IDENT ("," IDENT)* "}" ;          (* Extension 1: Enum *)
-init_val     := INT | "true" | "false" | IDENT ;
+              | "{" opt_nl IDENT ("," opt_nl IDENT)* opt_nl "}" ;  (* Extension 1: Enum *)
+init_val     := "-"? INT | "true" | "false" | IDENT ;
 
 match_decl   := "match" IDENT REGEX ;
 
-handler      := "on" IDENT block ;
+handler      := "on" IDENT opt_nl block ;
 
 block        := "{" opt_nl (stmt (sep stmt)*)? sep? "}" ;
 
 stmt         := IDENT "=" expr
-              | "if" expr opt_nl block (opt_nl "else" opt_nl block)? ;
+              | "if" expr opt_nl block (opt_nl "else" opt_nl (if_stmt | block))? ;
 
 expr         := or_expr ;
 or_expr      := and_expr ("||" opt_nl and_expr)* ;
@@ -119,9 +119,9 @@ atom    := LOWERCASE_LETTER | "." | "(" regex ")" ;
 7. **`run` and `assert`:**
    - At most one `run` declaration per program. `repeat` counts must be `>= 0`.
    - `assert final EXPR` requires a `run` declaration and a boolean `EXPR`. Checked at the final state after simulating `run`.
-   - `assert always EXPR` (Extension 2) requires a boolean `EXPR`, does **not** require `run`, and is checked against State `0` and every reachable state discovered during BFS. Failure reports the assertion line number and shortest BFS counterexample input sequence (Extension 3).
+   - `assert always EXPR` (Extension 2) requires a boolean `EXPR`, does **not** require `run`, and is checked against State `0` and every reachable state discovered during BFS. Failure reports the assertion line number and shortest BFS counterexample input sequence.
 8. **Execution Trace (`--trace`, Extension 3):**
-   - Optional CLI flag `./fslc --trace <file.fsl>` prints step-by-step `run` transitions and register states to `stdout` without altering default outputs.
+   - Optional CLI flag `./fslc --trace <file.fsl>` prints step-by-step `run` transitions and register states to `stdout` without altering any generated output files.
 9. **Output Files & Staging:**
    - Outputs `<input_dir>/<machine_name>.{fsm,inputs,map,dot}`.
    - Generated **only** after all parsing, semantic checks, regex compilation, BFS exploration, and assertions succeed.
