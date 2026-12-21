@@ -1,3 +1,7 @@
+/*
+ * Scanner (lexer) for FSL: converts raw source text into a dynamic TokenList,
+ * preserving line numbers and TOK_NEWLINE boundaries while skipping comments.
+ */
 #include "lexer.h"
 #include "common.h"
 
@@ -31,8 +35,8 @@ static TokenType keyword_or_ident(const char *start, size_t len) {
         {"machine", TOK_MACHINE}, {"reg", TOK_REG},       {"match", TOK_MATCH},
         {"on", TOK_ON},           {"if", TOK_IF},         {"else", TOK_ELSE},
         {"run", TOK_RUN},         {"repeat", TOK_REPEAT}, {"assert", TOK_ASSERT},
-        {"final", TOK_FINAL},     {"always", TOK_ALWAYS}, {"bool", TOK_BOOL},
-        {"true", TOK_TRUE},       {"false", TOK_FALSE},
+        {"final", TOK_FINAL},     {"bool", TOK_BOOL},       {"true", TOK_TRUE},
+        {"false", TOK_FALSE},
     };
     size_t n = sizeof(keywords) / sizeof(keywords[0]);
     for (size_t i = 0; i < n; i++) {
@@ -41,6 +45,25 @@ static TokenType keyword_or_ident(const char *start, size_t len) {
         }
     }
     return TOK_IDENT;
+}
+
+static bool scan_delimited(const char **cursor, char delim, TokenType ok_type,
+                           const char *kind_name, int line, TokenList *out_tokens) {
+    const char *p = *cursor + 1;
+    const char *inner = p;
+    while (*p != '\0' && *p != delim && *p != '\n') {
+        p++;
+    }
+    if (*p != delim) {
+        fsl_error(line, "unterminated %s literal", kind_name);
+        push_token(out_tokens, (Token){TOK_ERROR, inner - 1, (size_t)(p - (inner - 1)), 0, line});
+        *cursor = p;
+        return false;
+    }
+    size_t len = (size_t)(p - inner);
+    *cursor = p + 1;
+    push_token(out_tokens, (Token){ok_type, inner, len, 0, line});
+    return true;
 }
 
 bool lex_source(const char *src, TokenList *out_tokens) {
@@ -109,37 +132,15 @@ bool lex_source(const char *src, TokenList *out_tokens) {
         }
 
         if (c == '"') {
-            const char *inner = p + 1;
-            p++;
-            while (*p != '\0' && *p != '"' && *p != '\n') {
-                p++;
-            }
-            if (*p != '"') {
-                fsl_error(line, "unterminated string literal");
+            if (!scan_delimited(&p, '"', TOK_STRING, "string", line, out_tokens)) {
                 ok = false;
-                push_token(out_tokens, (Token){TOK_ERROR, inner - 1, (size_t)(p - (inner - 1)), 0, line});
-            } else {
-                size_t len = (size_t)(p - inner);
-                p++; /* consume closing quote */
-                push_token(out_tokens, (Token){TOK_STRING, inner, len, 0, line});
             }
             continue;
         }
 
         if (c == '/') {
-            const char *inner = p + 1;
-            p++;
-            while (*p != '\0' && *p != '/' && *p != '\n') {
-                p++;
-            }
-            if (*p != '/') {
-                fsl_error(line, "unterminated regex literal");
+            if (!scan_delimited(&p, '/', TOK_REGEX, "regex", line, out_tokens)) {
                 ok = false;
-                push_token(out_tokens, (Token){TOK_ERROR, inner - 1, (size_t)(p - (inner - 1)), 0, line});
-            } else {
-                size_t len = (size_t)(p - inner);
-                p++; /* consume closing slash */
-                push_token(out_tokens, (Token){TOK_REGEX, inner, len, 0, line});
             }
             continue;
         }
@@ -235,7 +236,6 @@ const char *token_type_name(TokenType type) {
         case TOK_REPEAT:  return "repeat";
         case TOK_ASSERT:  return "assert";
         case TOK_FINAL:   return "final";
-        case TOK_ALWAYS:  return "always";
         case TOK_BOOL:    return "bool";
         case TOK_TRUE:    return "true";
         case TOK_FALSE:   return "false";

@@ -1,3 +1,7 @@
+/*
+ * Semantic analyzer: resolves register indices and enum variants, enforces FSL's
+ * strict type system, validates ranges/handlers/regexes, and checks assertions.
+ */
 #include "sema.h"
 #include "common.h"
 #include "regex.h"
@@ -255,75 +259,86 @@ static bool check_run_item(const RunItem *item) {
     return true;
 }
 
+static bool check_reg_decl(Program *prog, size_t idx) {
+    RegDecl *r = &prog->regs[idx];
+    for (size_t j = 0; j < idx; j++) {
+        if (strcmp(r->name, prog->regs[j].name) == 0) {
+            fsl_error(r->line, "register '%s' declared twice", r->name);
+            return false;
+        }
+    }
+    if (r->kind == REG_MATCH) {
+        if (!regex_validate(r->pattern, r->line)) {
+            return false;
+        }
+        r->match_idx = (int)(prog->match_count++);
+        return true;
+    }
+    if (r->kind == REG_ENUM) {
+        for (size_t v = 0; v < r->enum_count; v++) {
+            if (find_reg(prog, r->enum_vals[v]) >= 0) {
+                fsl_error(r->line, "enum value '%s' conflicts with a register name",
+                          r->enum_vals[v]);
+                return false;
+            }
+            for (size_t u = 0; u < v; u++) {
+                if (strcmp(r->enum_vals[v], r->enum_vals[u]) == 0) {
+                    fsl_error(r->line, "duplicate enum value '%s' in register '%s'",
+                              r->enum_vals[v], r->name);
+                    return false;
+                }
+            }
+        }
+        if (!r->init_ident) {
+            fsl_error(r->line, "enum register '%s' must be initialized with an enum value",
+                      r->name);
+            return false;
+        }
+        int v_idx = find_enum_variant(r, r->init_ident);
+        if (v_idx < 0) {
+            fsl_error(r->line, "invalid initial value '%s' for enum register '%s'",
+                      r->init_ident, r->name);
+            return false;
+        }
+        r->init_val = v_idx;
+        return true;
+    }
+    if (r->kind == REG_BOOL) {
+        if (r->init_ident || !r->init_is_bool) {
+            fsl_error(r->line, "cannot initialize bool register '%s' with non-boolean value",
+                      r->name);
+            return false;
+        }
+        return true;
+    }
+    if (r->init_ident) {
+        fsl_error(r->line, "cannot initialize numeric register '%s' with identifier '%s'",
+                  r->name, r->init_ident);
+        return false;
+    }
+    if (r->init_is_bool) {
+        fsl_error(r->line, "cannot initialize numeric register '%s' with boolean value",
+                  r->name);
+        return false;
+    }
+    if (r->low < 0 || r->low > r->high) {
+        fsl_error(r->line, "invalid range %lld..%lld for register '%s'",
+                  (long long)r->low, (long long)r->high, r->name);
+        return false;
+    }
+    if (r->init_val < r->low || r->init_val > r->high) {
+        fsl_error(r->line, "initial value %lld outside range %lld..%lld for register '%s'",
+                  (long long)r->init_val, (long long)r->low, (long long)r->high, r->name);
+        return false;
+    }
+    return true;
+}
+
 bool analyze_program(Program *prog) {
     /* 1. Validate register declarations and detect duplicates. */
     for (size_t i = 0; i < prog->reg_count; i++) {
-        RegDecl *r = &prog->regs[i];
-        for (size_t j = 0; j < i; j++) {
-            if (strcmp(r->name, prog->regs[j].name) == 0) {
-                fsl_error(r->line, "register '%s' declared twice", r->name);
-                return false;
-            }
-        }
-        if (r->kind == REG_MATCH) {
-            if (!regex_validate(r->pattern, r->line)) {
-                return false;
-            }
-            r->match_idx = (int)(prog->match_count++);
-        } else if (r->kind == REG_ENUM) {
-            for (size_t v = 0; v < r->enum_count; v++) {
-                if (find_reg(prog, r->enum_vals[v]) >= 0) {
-                    fsl_error(r->line, "enum value '%s' conflicts with a register name",
-                              r->enum_vals[v]);
-                    return false;
-                }
-                for (size_t u = 0; u < v; u++) {
-                    if (strcmp(r->enum_vals[v], r->enum_vals[u]) == 0) {
-                        fsl_error(r->line, "duplicate enum value '%s' in register '%s'",
-                                  r->enum_vals[v], r->name);
-                        return false;
-                    }
-                }
-            }
-            if (!r->init_ident) {
-                fsl_error(r->line, "enum register '%s' must be initialized with an enum value",
-                          r->name);
-                return false;
-            }
-            int v_idx = find_enum_variant(r, r->init_ident);
-            if (v_idx < 0) {
-                fsl_error(r->line, "invalid initial value '%s' for enum register '%s'",
-                          r->init_ident, r->name);
-                return false;
-            }
-            r->init_val = v_idx;
-        } else if (r->kind == REG_BOOL) {
-            if (r->init_ident || !r->init_is_bool) {
-                fsl_error(r->line, "cannot initialize bool register '%s' with non-boolean value",
-                          r->name);
-                return false;
-            }
-        } else if (r->kind == REG_RANGE) {
-            if (r->init_ident) {
-                fsl_error(r->line, "cannot initialize numeric register '%s' with identifier '%s'",
-                          r->name, r->init_ident);
-                return false;
-            }
-            if (r->init_is_bool) {
-                fsl_error(r->line, "cannot initialize numeric register '%s' with boolean value",
-                          r->name);
-                return false;
-            }
-            if (r->low < 0 || r->low > r->high) {
-                fsl_error(r->line, "invalid range %lld..%lld for register '%s'",
-                          (long long)r->low, (long long)r->high, r->name);
-                return false;
-            }
-            if (r->init_val < r->low || r->init_val > r->high) {
-                fsl_error(r->line, "initial value %lld outside range %lld..%lld for register '%s'",
-                          (long long)r->init_val, (long long)r->low, (long long)r->high, r->name);
-                return false;
-            }
+        if (!check_reg_decl(prog, i)) {
+            return false;
         }
     }
 

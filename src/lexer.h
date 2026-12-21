@@ -16,7 +16,6 @@ typedef enum {
     TOK_REPEAT,
     TOK_ASSERT,
     TOK_FINAL,
-    TOK_ALWAYS,
     TOK_BOOL,
     TOK_TRUE,
     TOK_FALSE,
@@ -49,6 +48,7 @@ typedef enum {
     TOK_ERROR
 } TokenType;
 
+/* Single lexical unit pointing into the original source buffer. */
 typedef struct {
     TokenType type;
     const char *start; /* Slice into original source buffer (or inner text for STRING/REGEX) */
@@ -57,6 +57,7 @@ typedef struct {
     int line;
 } Token;
 
+/* Dynamically growing array of scanned tokens. */
 typedef struct {
     Token *items;
     size_t count;

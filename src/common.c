@@ -62,26 +62,30 @@ char *fsl_read_file(const char *path, size_t *out_len) {
     size_t cap = 4096;
     size_t len = 0;
     char *buf = xmalloc(cap);
+    char tmp[4096];
 
     for (;;) {
-        if (len + 4096 + 1 > cap) {
-            if (cap > MAX_SOURCE_BYTES) {
-                free(buf);
-                fclose(fp);
-                return NULL;
-            }
-            cap *= 2;
-            buf = xrealloc(buf, cap);
-        }
-        size_t n = fread(buf + len, 1, 4096, fp);
+        size_t n = fread(tmp, 1, sizeof(tmp), fp);
         if (n == 0) {
             break;
         }
-        if (memchr(buf + len, '\0', n) != NULL) {
+        if (memchr(tmp, '\0', n) != NULL) {
             free(buf);
             fclose(fp);
             return NULL;
         }
+        if (n > (size_t)MAX_SOURCE_BYTES - len) {
+            free(buf);
+            fclose(fp);
+            return NULL;
+        }
+        if (len + n + 1 > cap) {
+            while (len + n + 1 > cap) {
+                cap = cap > (size_t)MAX_SOURCE_BYTES / 2 ? (size_t)MAX_SOURCE_BYTES + 1 : cap * 2;
+            }
+            buf = xrealloc(buf, cap);
+        }
+        memcpy(buf + len, tmp, n);
         len += n;
     }
 
@@ -92,7 +96,10 @@ char *fsl_read_file(const char *path, size_t *out_len) {
     }
 
     buf[len] = '\0';
-    fclose(fp);
+    if (fclose(fp) != 0) {
+        free(buf);
+        return NULL;
+    }
     if (out_len) {
         *out_len = len;
     }

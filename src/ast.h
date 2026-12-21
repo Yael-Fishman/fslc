@@ -1,3 +1,8 @@
+/*
+ * Abstract Syntax Tree (AST) node definitions and ownership helpers for FSL.
+ * All AST nodes and copied identifier strings are owned by Program and freed
+ * recursively by program_free().
+ */
 #ifndef AST_H
 #define AST_H
 
@@ -20,6 +25,7 @@ typedef enum {
     REG_ENUM
 } RegKind;
 
+/* Tagged union representing any FSL expression node. */
 typedef struct Expr Expr;
 struct Expr {
     enum {
@@ -56,6 +62,7 @@ struct Expr {
     } as;
 };
 
+/* Tagged union representing an assignment, conditional, or block statement. */
 typedef struct Stmt Stmt;
 struct Stmt {
     enum {
@@ -83,6 +90,7 @@ struct Stmt {
     } as;
 };
 
+/* Declaration for a range, boolean, regex match, or enumerated register. */
 typedef struct {
     char *name;
     RegKind kind;
@@ -98,6 +106,7 @@ typedef struct {
     int match_idx;     /* 0..match_count-1 for REG_MATCH, -1 otherwise */
 } RegDecl;
 
+/* Input letter handler (`on LETTER { ... }`). */
 typedef struct {
     char *letter_raw; /* Validated to be single 'a'..'z' in sema */
     char letter;
@@ -110,12 +119,14 @@ typedef enum {
     ASSERT_ALWAYS
 } AssertKind;
 
+/* Top-level assertion (`assert final` or `assert always`). */
 typedef struct {
     AssertKind kind;
     Expr *expr;
     int line;
 } AssertDecl;
 
+/* Item inside a `run` clause (literal string or nested `repeat` block). */
 typedef struct RunItem RunItem;
 struct RunItem {
     enum {
@@ -134,6 +145,7 @@ struct RunItem {
     } as;
 };
 
+/* Complete parsed (and semantically annotated) FSL program. */
 typedef struct {
     char *machine_name;
     int machine_line;

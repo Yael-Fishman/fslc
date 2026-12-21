@@ -1,3 +1,6 @@
+/*
+ * AST constructors, dynamic container append helpers, and recursive destructors.
+ */
 #include "ast.h"
 #include "common.h"
 

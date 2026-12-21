@@ -5,6 +5,17 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Distinct exit status codes returned by fslc. */
+typedef enum {
+    FSL_OK = 0,
+    FSL_ERR_USAGE = 1,  /* Invalid CLI arguments or unknown flags */
+    FSL_ERR_IO = 2,     /* Input read failure or output write/rename failure */
+    FSL_ERR_SYNTAX = 3, /* Lexical or syntax error */
+    FSL_ERR_SEMA = 4,   /* Semantic, type, range, or regex error */
+    FSL_ERR_LIMIT = 5,  /* Transition, DFA, run-length, or runtime math limit */
+    FSL_ERR_ASSERT = 6  /* Failed `assert final` or `assert always` */
+} FslExitCode;
+
 /* Memory allocation wrappers that abort cleanly on out-of-memory. */
 void *xmalloc(size_t size);
 void *xcalloc(size_t count, size_t size);

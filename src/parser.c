@@ -1,13 +1,35 @@
+/*
+ * Recursive-descent parser for FSL: translates tokens into a Program AST
+ * following the precedence and grammar rules defined in docs/SPEC.md.
+ */
 #include "parser.h"
 #include "common.h"
 
 #include <stdlib.h>
+#include <string.h>
+
+#define MAX_PARSE_DEPTH 256
 
 typedef struct {
     const TokenList *tokens;
     size_t pos;
+    int depth;
     bool had_error;
 } Parser;
+
+static bool enter_depth(Parser *p, int line) {
+    if (p->depth >= MAX_PARSE_DEPTH) {
+        fsl_error(line, "nesting exceeds maximum depth (%d)", MAX_PARSE_DEPTH);
+        p->had_error = true;
+        return false;
+    }
+    p->depth++;
+    return true;
+}
+
+static void leave_depth(Parser *p) {
+    p->depth--;
+}
 
 static const Token *cur(const Parser *p) {
     return &p->tokens->items[p->pos];
@@ -103,8 +125,12 @@ static Expr *parse_primary(Parser *p) {
         return e;
     }
     if (match_tok(p, TOK_LPAREN)) {
+        if (!enter_depth(p, t->line)) {
+            return NULL;
+        }
         skip_newlines(p);
         Expr *inner = parse_expr(p);
+        leave_depth(p);
         if (!inner) {
             return NULL;
         }
@@ -124,7 +150,11 @@ static Expr *parse_primary(Parser *p) {
 static Expr *parse_unary(Parser *p) {
     if (at(p, TOK_MINUS) || at(p, TOK_NOT)) {
         const Token *op = advance(p);
+        if (!enter_depth(p, op->line)) {
+            return NULL;
+        }
         Expr *operand = parse_unary(p);
+        leave_depth(p);
         if (!operand) {
             return NULL;
         }
@@ -140,6 +170,7 @@ static Expr *parse_binary_level(Parser *p, Expr *(*sub)(Parser *),
     if (!left) {
         return NULL;
     }
+    int chain = 0;
     for (;;) {
         const Token *matched_op = NULL;
         for (size_t i = 0; i < op_count; i++) {
@@ -151,16 +182,24 @@ static Expr *parse_binary_level(Parser *p, Expr *(*sub)(Parser *),
         if (!matched_op) {
             break;
         }
+        if (!enter_depth(p, matched_op->line)) {
+            p->depth -= chain;
+            expr_free(left);
+            return NULL;
+        }
+        chain++;
         if (allow_nl_after_op) {
             skip_newlines(p);
         }
         Expr *right = sub(p);
         if (!right) {
+            p->depth -= chain;
             expr_free(left);
             return NULL;
         }
         left = expr_binary(matched_op->type, left, right, matched_op->line);
     }
+    p->depth -= chain;
     return left;
 }
 
@@ -198,14 +237,19 @@ static Stmt *parse_stmt(Parser *p);
 
 static Stmt *parse_if_stmt(Parser *p) {
     const Token *kw = advance(p); /* 'if' */
+    if (!enter_depth(p, kw->line)) {
+        return NULL;
+    }
     Expr *cond = parse_expr(p);
     if (!cond) {
+        leave_depth(p);
         return NULL;
     }
     skip_newlines(p);
     Stmt *then_br = parse_block(p);
     if (!then_br) {
         expr_free(cond);
+        leave_depth(p);
         return NULL;
     }
 
@@ -222,10 +266,12 @@ static Stmt *parse_if_stmt(Parser *p) {
         if (!else_br) {
             expr_free(cond);
             stmt_free(then_br);
+            leave_depth(p);
             return NULL;
         }
     }
 
+    leave_depth(p);
     return stmt_if(cond, then_br, else_br, kw->line);
 }
 
@@ -262,7 +308,7 @@ static Stmt *parse_block(Parser *p) {
         return NULL;
     }
     Stmt *block = stmt_block(open->line);
-    skip_seps(p);
+    skip_newlines(p);
 
     while (!at(p, TOK_RBRACE) && !at(p, TOK_EOF)) {
         Stmt *s = parse_stmt(p);
@@ -452,6 +498,7 @@ static bool parse_handler(Parser *p, Program *prog) {
     if (!expect(p, TOK_IDENT, "expected lowercase input letter after 'on'")) {
         return false;
     }
+    skip_newlines(p);
     Stmt *body = parse_block(p);
     if (!body) {
         return false;
@@ -505,8 +552,13 @@ static RunItem *parse_run_item(Parser *p) {
         }
 
         while (is_run_item_start(peek_past_newlines(p))) {
+            if (!enter_depth(p, kw->line)) {
+                run_item_free(rep);
+                return NULL;
+            }
             skip_newlines(p);
             RunItem *child = parse_run_item(p);
+            leave_depth(p);
             if (!child) {
                 run_item_free(rep);
                 return NULL;
@@ -540,6 +592,7 @@ static bool parse_run(Parser *p, Program *prog) {
     prog->run_line = kw->line;
 
     if (!is_run_item_start(peek_past_newlines(p))) {
+        skip_newlines(p);
         const Token *t = cur(p);
         fsl_error(kw->line, "expected string or 'repeat' after 'run' (got %s)",
                   token_type_name(t->type));
@@ -564,7 +617,9 @@ static bool parse_assert(Parser *p, Program *prog) {
     AssertKind kind;
     if (match_tok(p, TOK_FINAL)) {
         kind = ASSERT_FINAL;
-    } else if (match_tok(p, TOK_ALWAYS)) {
+    } else if (at(p, TOK_IDENT) && cur(p)->length == 6 &&
+               strncmp(cur(p)->start, "always", 6) == 0) {
+        advance(p);
         kind = ASSERT_ALWAYS;
     } else {
         const Token *t = cur(p);
@@ -584,7 +639,7 @@ static bool parse_assert(Parser *p, Program *prog) {
 
 bool parse_program(const TokenList *tokens, Program *out_prog) {
     program_init(out_prog);
-    Parser p = {tokens, 0, false};
+    Parser p = {tokens, 0, 0, false};
 
     skip_newlines(&p);
 
