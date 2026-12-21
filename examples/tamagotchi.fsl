@@ -1,0 +1,66 @@
+# Virtual pet (Tamagotchi) simulation.
+# Tracks mood (enum), hunger (0..2), and health (0..1) across feed, play, sleep, and time ticks.
+machine tamagotchi
+
+reg mood : {happy, hungry, sick, sleeping} = happy
+reg hunger : 0..2 = 0
+reg health : 0..1 = 1
+
+# Feed: wakes pet, reduces hunger, and refreshes mood.
+on f {
+    if hunger > 0 {
+        hunger = hunger - 1
+    }
+    if health == 0 {
+        mood = sick
+    } else if hunger == 2 {
+        mood = hungry
+    } else {
+        mood = happy
+    }
+}
+
+# Play: burns energy (increases hunger) and refreshes mood based on health and hunger.
+on p {
+    if hunger < 2 {
+        hunger = hunger + 1
+    }
+    if health == 0 {
+        mood = sick
+    } else if hunger == 2 {
+        mood = hungry
+    } else {
+        mood = happy
+    }
+}
+
+# Sleep: rests and recovers health.
+on s {
+    health = 1
+    mood = sleeping
+}
+
+# Time tick: hunger rises; starving while hungry harms health.
+on t {
+    if hunger == 2 {
+        if health > 0 {
+            health = health - 1
+        }
+    } else {
+        hunger = hunger + 1
+    }
+
+    if health == 0 {
+        mood = sick
+    } else if hunger == 2 {
+        mood = hungry
+    } else {
+        mood = happy
+    }
+}
+
+# Consistency invariant: a dead/sick-health pet can never display as happy.
+assert always !(health == 0 && mood == happy)
+
+run repeat 2 { "pt" } "f" "s"
+assert final health == 1 && mood == sleeping

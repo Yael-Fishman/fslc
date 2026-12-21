@@ -1,0 +1,48 @@
+# Dual-door spacecraft airlock controller.
+# Safety property: the outer and inner doors must never be open at the same time.
+machine airlock
+
+reg outer : {closed, open} = closed
+reg inner : {closed, open} = closed
+reg pressure : {low, high} = low
+
+# Open outer door only when inner door is closed and chamber is depressurized.
+on o {
+    if inner == closed && pressure == low {
+        outer = open
+    }
+}
+
+# Open inner door only when outer door is closed and chamber is pressurized.
+on i {
+    if outer == closed && pressure == high {
+        inner = open
+    }
+}
+
+# Close both doors.
+on c {
+    outer = closed
+    inner = closed
+}
+
+# Pressurize chamber when outer door is sealed.
+on p {
+    if outer == closed {
+        pressure = high
+    }
+}
+
+# Depressurize chamber when inner door is sealed.
+on d {
+    if inner == closed {
+        pressure = low
+    }
+}
+
+# Global invariant checked across all reachable states.
+assert always !(outer == open && inner == open)
+
+# Enter from outside -> seal -> pressurize -> enter spacecraft -> cycle back safely.
+run "ocpi" repeat 1 { "cd" }
+assert final outer == closed && inner == closed && pressure == low

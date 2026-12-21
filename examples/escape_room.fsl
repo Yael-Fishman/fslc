@@ -1,0 +1,30 @@
+# Mini escape-room puzzle using regex pattern matching.
+# Knocking/pulling levers in sequence "aba" reveals a key; 'u' unlocks the exit.
+machine escape_room
+
+match code /.*aba/
+reg has_key : bool = false
+reg stage : {locked, key_found, escaped} = locked
+
+on a {
+    # `code` updates before this handler runs, so the final 'a' of "aba" sees code == true.
+    if code && !has_key {
+        has_key = true
+        stage = key_found
+    }
+}
+
+on b {
+    # 'b' advances the regex pattern only; state changes via `match code`.
+}
+
+on u {
+    if has_key {
+        stage = escaped
+    }
+}
+
+assert always !(stage == escaped && !has_key)
+
+run "bb" "aba" "u"
+assert final has_key == true && stage == escaped
