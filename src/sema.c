@@ -114,6 +114,7 @@ static bool check_expr_ctx(const Program *prog, Expr *e, int expected_enum_reg) 
             Expr *rhs = e->as.binary.right;
             TokenType op = e->as.binary.op;
 
+            /* Peek both operands for an enum register so `door == open` and `open == door` both resolve. */
             if (op == TOK_EQ || op == TOK_NEQ) {
                 int lhs_ctx = -1;
                 int rhs_ctx = -1;
@@ -183,6 +184,7 @@ static bool check_expr_ctx(const Program *prog, Expr *e, int expected_enum_reg) 
     return false;
 }
 
+/* Type-checks assignments (enforcing read-only match registers) and control flow. */
 static bool check_stmt(const Program *prog, Stmt *s) {
     switch (s->kind) {
         case STMT_ASSIGN: {
@@ -236,6 +238,7 @@ static bool check_stmt(const Program *prog, Stmt *s) {
     return false;
 }
 
+/* Validates a `run` item tree: lowercase `'a'..'z'` letters and non-negative repeats. */
 static bool check_run_item(const RunItem *item) {
     if (item->kind == RUN_STR) {
         for (const char *p = item->as.str; *p != '\0'; p++) {
@@ -259,6 +262,7 @@ static bool check_run_item(const RunItem *item) {
     return true;
 }
 
+/* Validates register uniqueness, regex patterns, enum variants, and numeric bounds. */
 static bool check_reg_decl(Program *prog, size_t idx) {
     RegDecl *r = &prog->regs[idx];
     for (size_t j = 0; j < idx; j++) {

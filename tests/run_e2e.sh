@@ -11,7 +11,7 @@ if [ ! -x "$FSM" ]; then
     make -C "$ROOT/fsm" >/dev/null
 fi
 
-# 1. Phase 1 counter e2e
+# 1. Basic counter e2e
 cp "$ROOT/tests/cases/counter.fsl" "$TMP/counter.fsl"
 "$FSLC" "$TMP/counter.fsl"
 
@@ -265,7 +265,7 @@ if ! grep -q "after 0 steps, state machine finished successfully at state 0$" <<
 fi
 echo "PASS  e2e CLI exit codes (1, 2, 3, 4, 5, 6), relative CWD, and edge machines"
 
-# 7. Phase 4 extensions e2e: enum registers + assert always + --trace + counterexample
+# 7. Language & CLI extensions e2e: enum registers + assert always + --trace + counterexample
 mkdir -p "$TMP/ext"
 cp "$ROOT/tests/cases/airlock_safe.fsl" "$TMP/ext/airlock_safe.fsl"
 trace_out="$("$FSLC" --trace "$TMP/ext/airlock_safe.fsl")"
@@ -320,7 +320,7 @@ if "$FSLC" --trace "$TMP/fresh_bad.fsl" >/dev/null 2>&1 || [ -e "$TMP/freshbad.f
     echo "FAIL: --trace on failing assert final did not abort cleanly"
     exit 1
 fi
-echo "PASS  e2e Phase 4 extensions (enum, assert always, --trace, and counterexample)"
+echo "PASS  e2e extensions (enum, assert always, --trace, and counterexample)"
 
 # 8. Verify all 3 creative examples in examples/ compile and reach exact expected states on fsm
 mkdir -p "$TMP/examples"

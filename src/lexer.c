@@ -47,6 +47,7 @@ static TokenType keyword_or_ident(const char *start, size_t len) {
     return TOK_IDENT;
 }
 
+/* Scans a single-line delimited literal ("..." or /.../), storing its inner slice. */
 static bool scan_delimited(const char **cursor, char delim, TokenType ok_type,
                            const char *kind_name, int line, TokenList *out_tokens) {
     const char *p = *cursor + 1;
@@ -114,6 +115,7 @@ bool lex_source(const char *src, TokenList *out_tokens) {
             bool overflow = false;
             while (isdigit((unsigned char)*p)) {
                 int digit = *p - '0';
+                /* Drain remaining digits on overflow so only one error is reported per literal. */
                 if (val > (INT64_MAX - digit) / 10) {
                     overflow = true;
                 } else {

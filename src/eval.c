@@ -5,6 +5,7 @@
 #include "eval.h"
 #include "common.h"
 
+/* Evaluates an AST expression to int64_t (booleans 0/1) with short-circuit logic. */
 bool eval_expr(const Program *prog, const Expr *e, const int64_t *regs, int64_t *out_val) {
     (void)prog;
     switch (e->kind) {
@@ -112,6 +113,7 @@ bool eval_expr(const Program *prog, const Expr *e, const int64_t *regs, int64_t 
     return false;
 }
 
+/* Executes an AST statement, wrapping numeric range assignments back into [low, high]. */
 bool exec_stmt(const Program *prog, const Stmt *s, int64_t *regs) {
     switch (s->kind) {
         case STMT_ASSIGN: {

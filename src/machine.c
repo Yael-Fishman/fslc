@@ -22,6 +22,7 @@ static void mark_run_letters(const RunItem *item, bool used[26]) {
     }
 }
 
+/* Collects the sorted union of `'a'..'z'` letters from handlers, run strings, and regexes. */
 static void collect_alphabet(const Program *prog, FsmMachine *m) {
     bool used[26] = {false};
 
@@ -45,6 +46,7 @@ static void collect_alphabet(const Program *prog, FsmMachine *m) {
     }
 }
 
+/* Deduplicates states by BOTH register values and internal match DFA progress. */
 static int find_state(const FsmMachine *m, size_t reg_count, size_t match_count,
                       const int64_t *vals, const int *dfa_states) {
     for (size_t i = 0; i < m->state_count; i++) {
@@ -84,6 +86,7 @@ static int add_state(FsmMachine *m, size_t reg_count, size_t match_count,
     return idx;
 }
 
+/* Compiles each `match` pattern into a total DFA over the collected machine alphabet. */
 static bool compile_match_dfas(const Program *prog, const FsmMachine *m, RegexDfa **out_dfas) {
     if (prog->match_count == 0) {
         *out_dfas = NULL;
@@ -127,6 +130,7 @@ static void free_match_dfas(RegexDfa *dfas, size_t match_count) {
     free(dfas);
 }
 
+/* Advances match DFAs first, then runs any matching `on` handler for `ch`. */
 static bool process_input(const Program *prog, const RegexDfa *dfas,
                           size_t letter_idx, char ch,
                           const MachineState *cur_state,
@@ -158,6 +162,7 @@ static bool process_input(const Program *prog, const RegexDfa *dfas,
     return true;
 }
 
+/* Explores all reachable states in alphabetical BFS order up to FSM_MAX_TRANSITIONS. */
 bool build_machine(const Program *prog, FsmMachine *out_machine) {
     memset(out_machine, 0, sizeof(*out_machine));
     collect_alphabet(prog, out_machine);

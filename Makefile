@@ -1,5 +1,5 @@
 CC = gcc
-CFLAGS = -Wall -Wextra -Werror -std=c11 -g
+CFLAGS = -Wall -Wextra -std=c11 -g
 LDFLAGS =
 
 SRC_DIR = src
@@ -22,9 +22,13 @@ LIB_OBJS = $(LIB_SRCS:.c=.o)
 MAIN_OBJ = $(SRC_DIR)/main.o
 TEST_OBJ = $(TEST_DIR)/test_main.o
 
-.PHONY: all test clean setup-fsm
+.PHONY: all test clean setup-fsm strict
 
 all: fslc
+
+strict:
+	$(MAKE) clean
+	$(MAKE) CFLAGS="$(CFLAGS) -Werror" all test_fslc
 
 fslc: $(LIB_OBJS) $(MAIN_OBJ)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS)

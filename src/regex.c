@@ -46,6 +46,7 @@ static bool is_quantifier(char c) {
     return c == '*' || c == '+' || c == '?';
 }
 
+/* Regex precedence (tightest to loosest): atom -> piece (*,+,?) -> branch (concat) -> alt (|). */
 static bool parse_re_atom(ReParser *rp, NfaFrag *out) {
     char c = *rp->p;
     if (c == '(') {
@@ -127,6 +128,7 @@ static bool parse_re_piece(ReParser *rp, NfaFrag *out) {
     return true;
 }
 
+/* Concatenates pieces; an empty branch produces an epsilon fragment matching "". */
 static bool parse_re_branch(ReParser *rp, NfaFrag *out) {
     if (*rp->p == '\0' || *rp->p == '|' || *rp->p == ')') {
         int s = nfa_add_state(rp->nfa, -1, -1, -1);
@@ -282,6 +284,7 @@ static int add_dfa_state(RegexDfa *dfa, uint64_t **sets, size_t nwords,
     return (int)idx;
 }
 
+/* Subset construction: converts Thompson NFA to a total DFA capped at MAX_DFA_STATES. */
 bool regex_nfa_to_dfa(const RegexNfa *nfa, const char *alphabet, size_t letter_count,
                       RegexDfa *out_dfa) {
     memset(out_dfa, 0, sizeof(*out_dfa));

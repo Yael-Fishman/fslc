@@ -85,6 +85,7 @@ static bool write_map_file(FILE *fp, const Program *prog, const FsmMachine *m) {
     return true;
 }
 
+/* Emits Graphviz .dot graph highlighting initial State 0 with a bold border. */
 static bool write_dot_file(FILE *fp, const Program *prog, const FsmMachine *m) {
     if (fprintf(fp, "digraph \"%s\" {\n", prog->machine_name) < 0 ||
         fprintf(fp, "  rankdir=LR;\n") < 0 ||
@@ -125,6 +126,7 @@ static bool write_dot_file(FILE *fp, const Program *prog, const FsmMachine *m) {
     return fprintf(fp, "}\n") >= 0;
 }
 
+/* Writes one output format to a temp path and checks both ferror() and fclose(). */
 static bool stage_write(const char *tmp_path, const Program *prog, const FsmMachine *m,
                         const char *inputs, int which) {
     FILE *fp = fopen(tmp_path, "w");

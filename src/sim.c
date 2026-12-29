@@ -13,6 +13,7 @@
 
 #define MAX_EXPANDED_INPUTS 1000000
 
+/* Two-pass run length check preventing overflow or excessive allocation before writing. */
 static bool calc_item_len(const RunItem *item, size_t *out_len) {
     if (item->kind == RUN_STR) {
         *out_len = strlen(item->as.str);
@@ -152,6 +153,7 @@ static void report_always_counterexample(const Program *prog, const FsmMachine *
     free(seq);
 }
 
+/* Checks every `assert always` across all BFS states; reports shortest counterexample. */
 FslExitCode sim_verify_always(const Program *prog, const FsmMachine *m) {
     for (size_t s = 0; s < m->state_count; s++) {
         for (size_t i = 0; i < prog->assert_count; i++) {
@@ -172,6 +174,7 @@ FslExitCode sim_verify_always(const Program *prog, const FsmMachine *m) {
     return FSL_OK;
 }
 
+/* Simulates expanded inputs (printing --trace steps) and checks all `assert final` exprs. */
 FslExitCode sim_run_and_verify(const Program *prog, const FsmMachine *m, const char *inputs,
                                bool trace) {
     size_t state = 0;

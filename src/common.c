@@ -1,3 +1,7 @@
+/*
+ * Shared compiler utilities: abort-on-OOM wrappers, safe incremental file reading,
+ * formatted stderr diagnostics, and overflow-safe 64-bit integer arithmetic.
+ */
 #include "common.h"
 
 #include <limits.h>
@@ -119,6 +123,7 @@ void fsl_error(int line, const char *fmt, ...) {
     fputc('\n', stderr);
 }
 
+/* Check signed overflow bounds before adding so C never executes signed UB. */
 bool checked_add_i64(int64_t a, int64_t b, int64_t *out) {
     if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) {
         return false;
@@ -127,6 +132,7 @@ bool checked_add_i64(int64_t a, int64_t b, int64_t *out) {
     return true;
 }
 
+/* Check signed overflow bounds before subtracting so C never executes signed UB. */
 bool checked_sub_i64(int64_t a, int64_t b, int64_t *out) {
     if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b)) {
         return false;

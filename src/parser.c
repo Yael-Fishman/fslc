@@ -163,6 +163,10 @@ static Expr *parse_unary(Parser *p) {
     return parse_primary(p);
 }
 
+/*
+ * Left-associative binary operator loop; still charges each chained operator against
+ * p->depth so deep flat chains cannot overflow the stack in recursive AST passes.
+ */
 static Expr *parse_binary_level(Parser *p, Expr *(*sub)(Parser *),
                                 const TokenType *ops, size_t op_count,
                                 bool allow_nl_after_op) {
@@ -235,6 +239,7 @@ static Expr *parse_expr(Parser *p) {
 static Stmt *parse_block(Parser *p);
 static Stmt *parse_stmt(Parser *p);
 
+/* Parses `if expr { ... }` with optional chained `else if` / `else` across newlines. */
 static Stmt *parse_if_stmt(Parser *p) {
     const Token *kw = advance(p); /* 'if' */
     if (!enter_depth(p, kw->line)) {
@@ -379,6 +384,7 @@ static void free_reg_decl_partial(RegDecl *decl) {
     free(decl->pattern);
 }
 
+/* Parses `reg NAME : (bool | {enums} | low..high) = init`; sema validates values later. */
 static bool parse_reg_decl(Parser *p, Program *prog) {
     const Token *kw = advance(p); /* 'reg' */
     const Token *name_tok = cur(p);
@@ -612,6 +618,7 @@ static bool parse_run(Parser *p, Program *prog) {
     return expect_sep_or_eof(p);
 }
 
+/* Parses `assert final expr` or `assert always expr` (`always` is contextual). */
 static bool parse_assert(Parser *p, Program *prog) {
     const Token *kw = advance(p); /* 'assert' */
     AssertKind kind;
@@ -637,6 +644,7 @@ static bool parse_assert(Parser *p, Program *prog) {
     return expect_sep_or_eof(p);
 }
 
+/* Entry point: requires `machine NAME` first, then parses all top-level items. */
 bool parse_program(const TokenList *tokens, Program *out_prog) {
     program_init(out_prog);
     Parser p = {tokens, 0, 0, false};

@@ -38,6 +38,9 @@ A C11 compiler for **FSL (Finite State Language)** written without parser genera
 # Build the compiler binary (fslc)
 make
 
+# Optional: rebuild compiler and unit tests with warnings treated as errors
+make strict
+
 # Compile an FSL program (writes .fsm, .inputs, .map, .dot beside the .fsl file)
 ./fslc examples/airlock.fsl
 
