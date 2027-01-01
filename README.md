@@ -96,6 +96,6 @@ make test
 
 ## Examples
 
-- [`examples/airlock.fsl`](examples/airlock.fsl) — Dual-door airlock (`20` transitions) demonstrating enum registers and `assert always !(outer == open && inner == open)`.
+- [`examples/airlock.fsl`](examples/airlock.fsl) — Dual-door airlock (`20` transitions) demonstrating enum registers, `repeat`, and multi-clause safety invariants.
 - [`examples/escape_room.fsl`](examples/escape_room.fsl) — Escape-room puzzle (`36` transitions) demonstrating `match code /.*aba/` pre-handler updates alongside enum progression.
 - [`examples/tamagotchi.fsl`](examples/tamagotchi.fsl) — Virtual pet (`36` transitions) demonstrating numeric ranges, conditionals, `repeat` in `run`, and mood-consistency invariants.

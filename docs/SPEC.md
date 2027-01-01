@@ -10,7 +10,7 @@ This document defines the exact grammar, semantics, regex rules, and extension d
 - **Whitespace:** Spaces, tabs, and `\r` are skipped outside strings and regex literals.
 - **Newlines:** `\n` is emitted as `NEWLINE` so it can serve as a statement separator while still allowing multi-line `run` blocks and block formatting.
 - **Keywords:**
-  `machine`, `reg`, `match`, `on`, `if`, `else`, `run`, `repeat`, `assert`, `final`, `bool`, `true`, `false` (`always` is recognized contextually after `assert` so standard FSL identifiers named `always` remain valid)
+  13 globally reserved words: `machine`, `reg`, `match`, `on`, `if`, `else`, `run`, `repeat`, `assert`, `final`, `bool`, `true`, `false`. Reserved words cannot be used as machine names, register names, enum variant names, or `on` input letters (for example, `machine run` is a syntax error). `always` is recognized contextually only immediately after `assert`, so standard FSL identifiers named `always` remain valid.
 - **Identifiers (`IDENT`):** `[A-Za-z_][A-Za-z0-9_]*` (excluding keywords).
 - **Whole numbers (`INT`):** `[0-9]+` (parsed using `int64_t` with overflow checking).
 - **String literals (`STRING`):** `"..."` on a single line; contents must be lowercase letters `a`–`z`.
@@ -65,6 +65,20 @@ run_item     := STRING
 assert_stmt  := "assert" ("final" | "always") expr ;   (* Extension 2: always *)
 ```
 
+### Operator Precedence & Associativity
+
+From tightest (highest precedence) to loosest (lowest precedence):
+
+| Precedence | Operators | Associativity | Notes |
+| :--- | :--- | :--- | :--- |
+| 1 (highest) | `( expr )`, literals, identifiers | — | Grouping may span newlines inside `(` ... `)` |
+| 2 | `!`, unary `-` | Right | Boolean not / signed integer negation |
+| 3 | `+`, `-` | Left | Checked 64-bit integer addition / subtraction |
+| 4 | `<`, `<=`, `>`, `>=` | Left | Integer ordering comparisons |
+| 5 | `==`, `!=` | Left | Matching types (`int`, `bool`, or same `enum` register) |
+| 6 | `&&` | Left | Short-circuit logical AND; newline allowed after `&&` |
+| 7 (lowest) | `\|\|` | Left | Short-circuit logical OR; newline allowed after `\|\|` |
+
 ---
 
 ## 3. Regex Sub-Grammar (`match`)
@@ -80,10 +94,10 @@ atom    := LOWERCASE_LETTER | "." | "(" regex ")" ;
 
 ### Regex Rules
 - Valid characters inside `/.../`: `'a'..'z'`, `.`, `|`, `*`, `+`, `?`, `(`, `)`. Any other character (including whitespace) is an error.
-- Postfix operators (`*`, `+`, `?`) require a preceding `atom`; chained postfix operators like `a**` are rejected as syntax errors.
-- Empty branches/patterns (`//`, `/()/`, `/(a|)/`) match the empty string `""`.
-- Wildcard `.` matches any letter in the machine's collected input alphabet `Sigma`.
-- Compiled deterministically via Thompson NFA construction followed by Powerset (subset) DFA construction.
+- Postfix operators (`*`, `+`, `?`) require a preceding `atom`; consecutive/chained postfix operators like `a**`, `a+?`, or `(a)+*` are rejected as syntax errors, while parenthesized nesting like `(a*)*` is allowed.
+- Empty branches/patterns (`//`, `/()/`, `/a|/`, `/|a/`, `/(a|)/`, `/a||b/`) match the empty string `""`.
+- Wildcard `.` matches any letter in the machine's collected input alphabet `Sigma`, and does not add letters to `Sigma` by itself.
+- Compiled deterministically via Thompson NFA construction followed by Powerset (subset) DFA construction into a total DFA over `Sigma` (capped at `4096` states). DFAs are deliberately unminimized, so equivalent regex states (such as in `/(a|b)*abb/`) remain distinct in BFS exploration.
 
 ---
 
@@ -100,8 +114,8 @@ atom    := LOWERCASE_LETTER | "." | "(" regex ")" ;
    - Arithmetic (`+`, `-`, unary `-`) and ordering (`<`, `<=`, `>`, `>=`) apply only to `int`.
    - Logical (`&&`, `||`, `!`) apply only to `bool`.
    - Equality (`==`, `!=`) applies when both sides have the same type.
-   - **Checked arithmetic & wrapping:** Expressions evaluate in `int64_t` with overflow checks; on assignment to `LOW..HIGH`, the value wraps via:
-     `low + (((val - low) % span + span) % span)` where `span = high - low + 1`.
+   - **Checked arithmetic & wrapping (assignment-only):** Intermediate expressions, `if` conditions, and `assert` expressions evaluate in signed `int64_t` with overflow checks and do **not** wrap (for example, if `x : 0..3` holds `3`, `x + 1 > x` is `true`). Wrapping occurs **only when assigning** back into a numeric `LOW..HIGH` register via:
+     `low + (((val - low) % span + span) % span)` where `span = high - low + 1` (computed in unsigned 64-bit arithmetic to avoid signed overflow UB). Runtime overflow in any evaluated expression aborts compilation with exit code `5` (`FSL_ERR_LIMIT`).
    - **Context-based enum resolution:** In `reg_name = val`, `reg_name == val`, `reg_name != val` (or `val == reg_name`), an identifier matching one of that enum register's named constants resolves to that enum value, avoiding collisions across registers (e.g., `outer` and `inner` both having `open`).
 4. **Match registers:**
    - Read-only (assigning to a `match` register is a semantic error).
@@ -125,4 +139,5 @@ atom    := LOWERCASE_LETTER | "." | "(" regex ")" ;
 9. **Output Files & Staging:**
    - Outputs `<input_dir>/<machine_name>.{fsm,inputs,map,dot}`.
    - Generated **only** after all parsing, semantic checks, regex compilation, BFS exploration, and assertions succeed.
+   - Compilation stops cleanly at the first failing stage: lexical scanning reports all invalid tokens/literals encountered in the file before aborting with exit code `3`, while parsing, semantic analysis, BFS construction, and assertion verification stop on their first error. Output files are generated **only** after every stage succeeds.
    - Output files are staged to temporary files and moved into place so a disk error cannot leave half-updated files behind.
