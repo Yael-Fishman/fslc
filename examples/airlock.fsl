@@ -40,9 +40,12 @@ on d {
     }
 }
 
-# Global invariant checked across all reachable states.
-assert always !(outer == open && inner == open)
+# Global invariants checked across all reachable states: doors never both open,
+# outer door never opens while pressurized, and inner door never opens at low pressure.
+assert always !(outer == open && inner == open) &&
+              !(outer == open && pressure == high) &&
+              !(inner == open && pressure == low)
 
-# Enter from outside -> seal -> pressurize -> enter spacecraft -> cycle back safely.
-run "ocpi" repeat 1 { "cd" }
-assert final outer == closed && inner == closed && pressure == low
+# Two full entry/exit cycles, then pressurize and enter spacecraft (ending open inside).
+run repeat 2 { "ocpicd" } "ocpi"
+assert final outer == closed && inner == open && pressure == high

@@ -1,0 +1,18 @@
+# Textbook binary divisible-by-3 FSM: reads MSB-first bits ('z' = 0, 'o' = 1)
+# and tracks remainder mod 3 via 0..2 range wrap-around (13 = 1101_2 -> rem == 1).
+machine mod3
+
+reg rem : 0..2 = 0
+
+on z {
+    rem = rem + rem
+}
+
+on o {
+    rem = rem + rem + 1
+}
+
+assert always rem >= 0 && rem <= 2
+
+run "oozo"
+assert final rem == 1

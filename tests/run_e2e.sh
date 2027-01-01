@@ -340,7 +340,24 @@ check_example() {
         exit 1
     fi
 }
-check_example airlock 0 "outer=closed inner=closed pressure=low"
+check_example airlock 3 "outer=closed inner=open pressure=high"
 check_example escape_room 7 "code=false has_key=true stage=escaped"
-check_example tamagotchi 4 "mood=sleeping hunger=1 health=1"
-echo "PASS  e2e all 3 creative examples (airlock->0, escape_room->7, tamagotchi->4) on fsm"
+check_example tamagotchi 7 "mood=sick hunger=1 health=0"
+echo "PASS  e2e all 3 creative examples (airlock->3, escape_room->7, tamagotchi->7) on fsm"
+
+# 9. Textbook known-answer check: binary mod-3 machine on fsm
+mkdir -p "$TMP/mod3"
+cp "$ROOT/tests/cases/mod3.fsl" "$TMP/mod3/mod3.fsl"
+"$FSLC" "$TMP/mod3/mod3.fsl"
+mod3_out="$("$FSM" "$TMP/mod3/mod3.fsm" "$TMP/mod3/mod3.inputs")"
+if ! grep -q "finished successfully at state 1$" <<<"$mod3_out"; then
+    echo "FAIL: mod3 run \"oozo\" (13 % 3) expected state 1, got: $mod3_out"
+    exit 1
+fi
+printf 'o\no\no\no\n' > "$TMP/mod3/fifteen.inputs"
+fifteen_out="$("$FSM" "$TMP/mod3/mod3.fsm" "$TMP/mod3/fifteen.inputs")"
+if ! grep -q "finished successfully at state 0$" <<<"$fifteen_out"; then
+    echo "FAIL: mod3 \"oooo\" (15 % 3) expected state 0, got: $fifteen_out"
+    exit 1
+fi
+echo "PASS  e2e textbook binary mod-3 known-answer test (13%3->1, 15%3->0)"

@@ -14,9 +14,7 @@ on a {
     }
 }
 
-on b {
-    # 'b' advances the regex pattern only; state changes via `match code`.
-}
+# 'b' needs no 'on' handler: it leaves user registers unchanged while advancing `match code`.
 
 on u {
     if has_key {

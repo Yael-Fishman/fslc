@@ -59,8 +59,9 @@ on t {
     }
 }
 
-# Consistency invariant: a dead/sick-health pet can never display as happy.
+# Consistency invariant: a zero-health (sick) pet can never display as happy.
 assert always !(health == 0 && mood == happy)
 
-run repeat 2 { "pt" } "f" "s"
-assert final health == 1 && mood == sleeping
+# Rest, play & starve across two ticks until health hits 0, then feed once (still sick).
+run "s" repeat 2 { "pt" } "f"
+assert final health == 0 && mood == sick && hunger == 1
