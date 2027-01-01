@@ -26,6 +26,7 @@ static bool is_ident_cont(unsigned char c) {
     return isalnum(c) || c == '_';
 }
 
+/* Classifies a scanned identifier lexeme as a reserved FSL keyword or TOK_IDENT. */
 static TokenType keyword_or_ident(const char *start, size_t len) {
     struct Keyword {
         const char *text;
@@ -67,6 +68,85 @@ static bool scan_delimited(const char **cursor, char delim, TokenType ok_type,
     return true;
 }
 
+/* Scans a 64-bit unsigned integer literal, draining extra digits after overflow. */
+static bool scan_number(const char **cursor, int line, TokenList *out_tokens) {
+    const char *p = *cursor;
+    const char *start = p;
+    int64_t val = 0;
+    bool overflow = false;
+
+    while (isdigit((unsigned char)*p)) {
+        int digit = *p - '0';
+        /* Drain remaining digits on overflow so only one error is reported per literal. */
+        if (val > (INT64_MAX - digit) / 10) {
+            overflow = true;
+        } else {
+            val = val * 10 + digit;
+        }
+        p++;
+    }
+
+    *cursor = p;
+    if (overflow) {
+        fsl_error(line, "integer literal overflows 64-bit range");
+        push_token(out_tokens, (Token){TOK_ERROR, start, (size_t)(p - start), 0, line});
+        return false;
+    }
+    push_token(out_tokens, (Token){TOK_INT, start, (size_t)(p - start), val, line});
+    return true;
+}
+
+/* Scans a 2-character operator, 1-character punctuation/operator, or invalid char. */
+static bool scan_operator_or_punct(const char **cursor, int line, TokenList *out_tokens) {
+    static const struct {
+        char a;
+        char b;
+        TokenType type;
+    } two_char[] = {
+        {'.', '.', TOK_DOTDOT}, {'=', '=', TOK_EQ},  {'!', '=', TOK_NEQ},
+        {'<', '=', TOK_LE},     {'>', '=', TOK_GE},  {'&', '&', TOK_AND},
+        {'|', '|', TOK_OR},
+    };
+    const char *p = *cursor;
+
+    for (size_t i = 0; i < sizeof(two_char) / sizeof(two_char[0]); i++) {
+        if (p[0] == two_char[i].a && p[1] == two_char[i].b) {
+            push_token(out_tokens, (Token){two_char[i].type, p, 2, 0, line});
+            *cursor = p + 2;
+            return true;
+        }
+    }
+
+    TokenType single = TOK_ERROR;
+    switch (p[0]) {
+        case '{': single = TOK_LBRACE; break;
+        case '}': single = TOK_RBRACE; break;
+        case '(': single = TOK_LPAREN; break;
+        case ')': single = TOK_RPAREN; break;
+        case ':': single = TOK_COLON; break;
+        case ';': single = TOK_SEMI; break;
+        case ',': single = TOK_COMMA; break;
+        case '=': single = TOK_ASSIGN; break;
+        case '<': single = TOK_LT; break;
+        case '>': single = TOK_GT; break;
+        case '!': single = TOK_NOT; break;
+        case '+': single = TOK_PLUS; break;
+        case '-': single = TOK_MINUS; break;
+        default: break;
+    }
+
+    *cursor = p + 1;
+    if (single != TOK_ERROR) {
+        push_token(out_tokens, (Token){single, p, 1, 0, line});
+        return true;
+    }
+
+    fsl_error(line, "unexpected character '%c'", (unsigned char)p[0]);
+    push_token(out_tokens, (Token){TOK_ERROR, p, 1, 0, line});
+    return false;
+}
+
+/* Scans source text from left to right into out_tokens, reporting all lexical errors. */
 bool lex_source(const char *src, TokenList *out_tokens) {
     out_tokens->items = NULL;
     out_tokens->count = 0;
@@ -83,136 +163,48 @@ bool lex_source(const char *src, TokenList *out_tokens) {
             p++;
             continue;
         }
-
         if (c == '#') {
             while (*p != '\0' && *p != '\n') {
                 p++;
             }
             continue;
         }
-
         if (c == '\n') {
             push_token(out_tokens, (Token){TOK_NEWLINE, p, 1, 0, line});
             line++;
             p++;
             continue;
         }
-
         if (is_ident_start(c)) {
             const char *start = p;
             while (is_ident_cont((unsigned char)*p)) {
                 p++;
             }
             size_t len = (size_t)(p - start);
-            TokenType type = keyword_or_ident(start, len);
-            push_token(out_tokens, (Token){type, start, len, 0, line});
+            push_token(out_tokens, (Token){keyword_or_ident(start, len), start, len, 0, line});
             continue;
         }
-
         if (isdigit(c)) {
-            const char *start = p;
-            int64_t val = 0;
-            bool overflow = false;
-            while (isdigit((unsigned char)*p)) {
-                int digit = *p - '0';
-                /* Drain remaining digits on overflow so only one error is reported per literal. */
-                if (val > (INT64_MAX - digit) / 10) {
-                    overflow = true;
-                } else {
-                    val = val * 10 + digit;
-                }
-                p++;
-            }
-            if (overflow) {
-                fsl_error(line, "integer literal overflows 64-bit range");
+            if (!scan_number(&p, line, out_tokens)) {
                 ok = false;
-                push_token(out_tokens, (Token){TOK_ERROR, start, (size_t)(p - start), 0, line});
-            } else {
-                push_token(out_tokens, (Token){TOK_INT, start, (size_t)(p - start), val, line});
             }
             continue;
         }
-
         if (c == '"') {
             if (!scan_delimited(&p, '"', TOK_STRING, "string", line, out_tokens)) {
                 ok = false;
             }
             continue;
         }
-
         if (c == '/') {
             if (!scan_delimited(&p, '/', TOK_REGEX, "regex", line, out_tokens)) {
                 ok = false;
             }
             continue;
         }
-
-        /* Two-character operators and punctuation */
-        if (c == '.' && p[1] == '.') {
-            push_token(out_tokens, (Token){TOK_DOTDOT, p, 2, 0, line});
-            p += 2;
-            continue;
+        if (!scan_operator_or_punct(&p, line, out_tokens)) {
+            ok = false;
         }
-        if (c == '=' && p[1] == '=') {
-            push_token(out_tokens, (Token){TOK_EQ, p, 2, 0, line});
-            p += 2;
-            continue;
-        }
-        if (c == '!' && p[1] == '=') {
-            push_token(out_tokens, (Token){TOK_NEQ, p, 2, 0, line});
-            p += 2;
-            continue;
-        }
-        if (c == '<' && p[1] == '=') {
-            push_token(out_tokens, (Token){TOK_LE, p, 2, 0, line});
-            p += 2;
-            continue;
-        }
-        if (c == '>' && p[1] == '=') {
-            push_token(out_tokens, (Token){TOK_GE, p, 2, 0, line});
-            p += 2;
-            continue;
-        }
-        if (c == '&' && p[1] == '&') {
-            push_token(out_tokens, (Token){TOK_AND, p, 2, 0, line});
-            p += 2;
-            continue;
-        }
-        if (c == '|' && p[1] == '|') {
-            push_token(out_tokens, (Token){TOK_OR, p, 2, 0, line});
-            p += 2;
-            continue;
-        }
-
-        /* Single-character operators and punctuation */
-        TokenType single = TOK_ERROR;
-        switch (c) {
-            case '{': single = TOK_LBRACE; break;
-            case '}': single = TOK_RBRACE; break;
-            case '(': single = TOK_LPAREN; break;
-            case ')': single = TOK_RPAREN; break;
-            case ':': single = TOK_COLON; break;
-            case ';': single = TOK_SEMI; break;
-            case ',': single = TOK_COMMA; break;
-            case '=': single = TOK_ASSIGN; break;
-            case '<': single = TOK_LT; break;
-            case '>': single = TOK_GT; break;
-            case '!': single = TOK_NOT; break;
-            case '+': single = TOK_PLUS; break;
-            case '-': single = TOK_MINUS; break;
-            default: break;
-        }
-
-        if (single != TOK_ERROR) {
-            push_token(out_tokens, (Token){single, p, 1, 0, line});
-            p++;
-            continue;
-        }
-
-        fsl_error(line, "unexpected character '%c'", c);
-        ok = false;
-        push_token(out_tokens, (Token){TOK_ERROR, p, 1, 0, line});
-        p++;
     }
 
     push_token(out_tokens, (Token){TOK_EOF, p, 0, 0, line});
@@ -226,6 +218,7 @@ void token_list_free(TokenList *list) {
     list->capacity = 0;
 }
 
+/* Maps TokenType to its display string for parser diagnostics. */
 const char *token_type_name(TokenType type) {
     switch (type) {
         case TOK_MACHINE: return "machine";

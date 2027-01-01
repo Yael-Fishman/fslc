@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Lexical token categories produced by lex_source(). */
 typedef enum {
     TOK_MACHINE,
     TOK_REG,
@@ -66,7 +67,11 @@ typedef struct {
 
 /* Scans source into tokens. Returns true if no lexical errors occurred. */
 bool lex_source(const char *src, TokenList *out_tokens);
+
+/* Frees the token array owned by list. */
 void token_list_free(TokenList *list);
+
+/* Returns a human-readable label for a TokenType used in diagnostics. */
 const char *token_type_name(TokenType type);
 
 #endif /* LEXER_H */

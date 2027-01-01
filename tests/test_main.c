@@ -357,6 +357,11 @@ static void test_parser_syntax_rejections(void) {
         "machine b\nreg x : 0..1 = 0\non a { ; }\n",
         "machine b\nassert x\n",
         "machine b\nrun\nassert final true\n",
+        "machine run\n",
+        "machine b\nreg if : 0..1 = 0\n",
+        "machine b\nmatch final /a/\n",
+        "machine b\non if {}\n",
+        "machine b\nreg e : {on, off} = on\n",
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         ASSERT_TRUE(!compile_src(cases[i], &prog, &m), "syntax error rejected");

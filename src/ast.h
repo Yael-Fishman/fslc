@@ -12,12 +12,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Semantic expression/register value categories. */
 typedef enum {
     VAL_INT,
     VAL_BOOL,
     VAL_ENUM
 } ValueType;
 
+/* Declared FSL register storage kinds. */
 typedef enum {
     REG_RANGE,
     REG_BOOL,
@@ -171,9 +173,11 @@ typedef struct {
     size_t assert_capacity;
 } Program;
 
+/* Lifecycle helpers for the top-level Program AST. */
 void program_init(Program *prog);
 void program_free(Program *prog);
 
+/* Expression AST constructors and recursive destructor. */
 Expr *expr_int(int64_t val, int line);
 Expr *expr_bool(bool val, int line);
 Expr *expr_var(const char *name, int line);
@@ -181,12 +185,14 @@ Expr *expr_unary(TokenType op, Expr *operand, int line);
 Expr *expr_binary(TokenType op, Expr *left, Expr *right, int line);
 void expr_free(Expr *e);
 
+/* Statement AST constructors, block append helper, and recursive destructor. */
 Stmt *stmt_assign(const char *target, Expr *value, int line);
 Stmt *stmt_if(Expr *cond, Stmt *then_br, Stmt *else_br, int line);
 Stmt *stmt_block(int line);
 void stmt_block_add(Stmt *block, Stmt *child);
 void stmt_free(Stmt *s);
 
+/* Run-item constructors, top-level container append helpers, and cleanup. */
 RunItem *run_item_str(const char *str, int line);
 RunItem *run_item_repeat(int64_t count, int line);
 void run_item_repeat_add(RunItem *rep, RunItem *child);

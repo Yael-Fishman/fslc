@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Builds `<dir><prefix><machine_name><ext>` into a heap-allocated path string. */
 static char *make_path(const char *dir, size_t dir_len, const char *prefix,
                        const char *machine_name, const char *ext) {
     size_t total = dir_len + strlen(prefix) + strlen(machine_name) + strlen(ext) + 1;
@@ -22,6 +23,7 @@ static char *make_path(const char *dir, size_t dir_len, const char *prefix,
     return path;
 }
 
+/* Formats a single `name=value` register binding using bool/enum labels when appropriate. */
 static bool write_reg_binding(FILE *fp, const RegDecl *r, int64_t val) {
     if (r->kind == REG_BOOL || r->kind == REG_MATCH) {
         return fprintf(fp, "%s=%s", r->name, val ? "true" : "false") >= 0;
@@ -46,6 +48,7 @@ bool write_state_regs(FILE *fp, const Program *prog, const int64_t *vals, const 
     return true;
 }
 
+/* Emits the transition table lines (`state:letter>next`) to the .fsm file. */
 static bool write_fsm_file(FILE *fp, const FsmMachine *m) {
     for (size_t s = 0; s < m->state_count; s++) {
         for (size_t a = 0; a < m->letter_count; a++) {
@@ -58,6 +61,7 @@ static bool write_fsm_file(FILE *fp, const FsmMachine *m) {
     return true;
 }
 
+/* Emits one expanded input letter per line to the .inputs file. */
 static bool write_inputs_file(FILE *fp, const char *inputs) {
     for (const char *p = inputs; *p != '\0'; p++) {
         if (fprintf(fp, "%c\n", *p) < 0) {
@@ -67,6 +71,7 @@ static bool write_inputs_file(FILE *fp, const char *inputs) {
     return true;
 }
 
+/* Emits the state-index-to-register lookup table to the .map file. */
 static bool write_map_file(FILE *fp, const Program *prog, const FsmMachine *m) {
     for (size_t s = 0; s < m->state_count; s++) {
         if (fprintf(fp, "%zu", s) < 0) {

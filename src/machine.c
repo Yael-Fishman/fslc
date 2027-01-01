@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Recursively marks all lowercase letters present inside a run item tree. */
 static void mark_run_letters(const RunItem *item, bool used[26]) {
     if (item->kind == RUN_STR) {
         for (const char *p = item->as.str; *p != '\0'; p++) {
@@ -62,6 +63,7 @@ static int find_state(const FsmMachine *m, size_t reg_count, size_t match_count,
     return -1;
 }
 
+/* Appends a newly discovered BFS state and stores parent breadcrumbs for counterexamples. */
 static int add_state(FsmMachine *m, size_t reg_count, size_t match_count,
                      const int64_t *vals, const int *dfa_states,
                      int parent_state, char parent_char) {

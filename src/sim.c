@@ -82,6 +82,7 @@ static void write_item(const RunItem *item, char **cursor) {
     }
 }
 
+/* Allocates and writes the flat expanded run input string (up to 1,000,000 chars). */
 bool expand_run_inputs(const Program *prog, char **out_inputs) {
     size_t total_len = 0;
     for (size_t i = 0; i < prog->run_item_count; i++) {
@@ -118,6 +119,7 @@ static int find_letter_index(const FsmMachine *m, char ch) {
     return -1;
 }
 
+/* Reconstructs and prints the shortest input path from State 0 to `bad_state`. */
 static void report_always_counterexample(const Program *prog, const FsmMachine *m,
                                          size_t bad_state, int line) {
     /* Walk BFS parent links back to State 0 to build a shortest counterexample. */

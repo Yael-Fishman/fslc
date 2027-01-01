@@ -75,6 +75,27 @@ static TokenType peek_past_newlines(const Parser *p) {
     return p->tokens->items[idx].type;
 }
 
+static bool is_keyword_token(TokenType type) {
+    switch (type) {
+        case TOK_MACHINE:
+        case TOK_REG:
+        case TOK_MATCH:
+        case TOK_ON:
+        case TOK_IF:
+        case TOK_ELSE:
+        case TOK_RUN:
+        case TOK_REPEAT:
+        case TOK_ASSERT:
+        case TOK_FINAL:
+        case TOK_BOOL:
+        case TOK_TRUE:
+        case TOK_FALSE:
+            return true;
+        default:
+            return false;
+    }
+}
+
 static bool expect(Parser *p, TokenType type, const char *msg) {
     if (at(p, type)) {
         advance(p);
@@ -82,6 +103,22 @@ static bool expect(Parser *p, TokenType type, const char *msg) {
     }
     const Token *t = cur(p);
     fsl_error(t->line, "%s (got %s)", msg, token_type_name(t->type));
+    p->had_error = true;
+    return false;
+}
+
+/* Consumes an identifier or reports when a reserved FSL keyword was given. */
+static bool expect_ident(Parser *p, const char *msg) {
+    if (at(p, TOK_IDENT)) {
+        advance(p);
+        return true;
+    }
+    const Token *t = cur(p);
+    if (is_keyword_token(t->type)) {
+        fsl_error(t->line, "%s ('%s' is a reserved keyword)", msg, token_type_name(t->type));
+    } else {
+        fsl_error(t->line, "%s (got %s)", msg, token_type_name(t->type));
+    }
     p->had_error = true;
     return false;
 }
@@ -103,6 +140,7 @@ static bool expect_sep_or_eof(Parser *p) {
 
 static Expr *parse_expr(Parser *p);
 
+/* Parses literals, identifiers, and parenthesized expressions. */
 static Expr *parse_primary(Parser *p) {
     const Token *t = cur(p);
     if (at(p, TOK_INT)) {
@@ -147,6 +185,7 @@ static Expr *parse_primary(Parser *p) {
     return NULL;
 }
 
+/* Parses right-associative unary prefix operators ('!' and '-'). */
 static Expr *parse_unary(Parser *p) {
     if (at(p, TOK_MINUS) || at(p, TOK_NOT)) {
         const Token *op = advance(p);
@@ -280,6 +319,7 @@ static Stmt *parse_if_stmt(Parser *p) {
     return stmt_if(cond, then_br, else_br, kw->line);
 }
 
+/* Parses an assignment (`reg = expr`) or `if`/`else` statement. */
 static Stmt *parse_stmt(Parser *p) {
     const Token *t = cur(p);
     if (at(p, TOK_IF)) {
@@ -307,6 +347,7 @@ static Stmt *parse_stmt(Parser *p) {
     return NULL;
 }
 
+/* Parses a brace-delimited statement block separated by newlines or ';'. */
 static Stmt *parse_block(Parser *p) {
     const Token *open = cur(p);
     if (!expect(p, TOK_LBRACE, "expected '{'")) {
@@ -344,6 +385,7 @@ static Stmt *parse_block(Parser *p) {
     return block;
 }
 
+/* Parses a register initial value (`-? INT`, `true`/`false`, or enum ident). */
 static bool parse_reg_init(Parser *p, RegDecl *decl) {
     bool neg = match_tok(p, TOK_MINUS);
     if (at(p, TOK_INT)) {
@@ -384,11 +426,48 @@ static void free_reg_decl_partial(RegDecl *decl) {
     free(decl->pattern);
 }
 
+/* Parses `{ v1, v2, ... }` enum variant list and initial value into `decl`. */
+static bool parse_enum_type(Parser *p, RegDecl *decl) {
+    decl->kind = REG_ENUM;
+    size_t cap = 4;
+    decl->enum_vals = xmalloc(cap * sizeof(char *));
+
+    skip_newlines(p);
+    const Token *first_val = cur(p);
+    if (!expect_ident(p, "expected enum value name")) {
+        return false;
+    }
+    decl->enum_vals[decl->enum_count++] = fsl_strndup(first_val->start, first_val->length);
+
+    while (match_tok(p, TOK_COMMA)) {
+        skip_newlines(p);
+        const Token *val_tok = cur(p);
+        if (!expect_ident(p, "expected enum value name after ','")) {
+            return false;
+        }
+        if (decl->enum_count == cap) {
+            cap *= 2;
+            decl->enum_vals = xrealloc(decl->enum_vals, cap * sizeof(char *));
+        }
+        decl->enum_vals[decl->enum_count++] = fsl_strndup(val_tok->start, val_tok->length);
+    }
+
+    skip_newlines(p);
+    if (!expect(p, TOK_RBRACE, "expected '}' after enum values") ||
+        !expect(p, TOK_ASSIGN, "expected '=' after enum definition") ||
+        !parse_reg_init(p, decl)) {
+        return false;
+    }
+    decl->low = 0;
+    decl->high = (int64_t)decl->enum_count - 1;
+    return true;
+}
+
 /* Parses `reg NAME : (bool | {enums} | low..high) = init`; sema validates values later. */
 static bool parse_reg_decl(Parser *p, Program *prog) {
     const Token *kw = advance(p); /* 'reg' */
     const Token *name_tok = cur(p);
-    if (!expect(p, TOK_IDENT, "expected register name after 'reg'")) {
+    if (!expect_ident(p, "expected register name after 'reg'")) {
         return false;
     }
     if (!expect(p, TOK_COLON, "expected ':' after register name")) {
@@ -410,41 +489,10 @@ static bool parse_reg_decl(Parser *p, Program *prog) {
             return false;
         }
     } else if (match_tok(p, TOK_LBRACE)) {
-        decl.kind = REG_ENUM;
-        size_t cap = 4;
-        decl.enum_vals = xmalloc(cap * sizeof(char *));
-
-        skip_newlines(p);
-        const Token *first_val = cur(p);
-        if (!expect(p, TOK_IDENT, "expected enum value name")) {
+        if (!parse_enum_type(p, &decl)) {
             free_reg_decl_partial(&decl);
             return false;
         }
-        decl.enum_vals[decl.enum_count++] = fsl_strndup(first_val->start, first_val->length);
-
-        while (match_tok(p, TOK_COMMA)) {
-            skip_newlines(p);
-            const Token *val_tok = cur(p);
-            if (!expect(p, TOK_IDENT, "expected enum value name after ','")) {
-                free_reg_decl_partial(&decl);
-                return false;
-            }
-            if (decl.enum_count == cap) {
-                cap *= 2;
-                decl.enum_vals = xrealloc(decl.enum_vals, cap * sizeof(char *));
-            }
-            decl.enum_vals[decl.enum_count++] = fsl_strndup(val_tok->start, val_tok->length);
-        }
-
-        skip_newlines(p);
-        if (!expect(p, TOK_RBRACE, "expected '}' after enum values") ||
-            !expect(p, TOK_ASSIGN, "expected '=' after enum definition") ||
-            !parse_reg_init(p, &decl)) {
-            free_reg_decl_partial(&decl);
-            return false;
-        }
-        decl.low = 0;
-        decl.high = (int64_t)decl.enum_count - 1;
     } else if (at(p, TOK_INT)) {
         const Token *low_tok = advance(p);
         if (!expect(p, TOK_DOTDOT, "expected '..' in register range")) {
@@ -477,10 +525,11 @@ static bool parse_reg_decl(Parser *p, Program *prog) {
     return expect_sep_or_eof(p);
 }
 
+/* Parses `match NAME /PATTERN/`. */
 static bool parse_match_decl(Parser *p, Program *prog) {
     const Token *kw = advance(p); /* 'match' */
     const Token *name_tok = cur(p);
-    if (!expect(p, TOK_IDENT, "expected register name after 'match'")) {
+    if (!expect_ident(p, "expected register name after 'match'")) {
         return false;
     }
     const Token *re_tok = cur(p);
@@ -498,10 +547,11 @@ static bool parse_match_decl(Parser *p, Program *prog) {
     return expect_sep_or_eof(p);
 }
 
+/* Parses `on LETTER { ... }`; single `'a'..'z'` check happens in semantic analysis. */
 static bool parse_handler(Parser *p, Program *prog) {
     const Token *kw = advance(p); /* 'on' */
     const Token *letter_tok = cur(p);
-    if (!expect(p, TOK_IDENT, "expected lowercase input letter after 'on'")) {
+    if (!expect_ident(p, "expected lowercase input letter after 'on'")) {
         return false;
     }
     skip_newlines(p);
@@ -523,6 +573,7 @@ static bool is_run_item_start(TokenType type) {
     return type == TOK_STRING || type == TOK_REPEAT;
 }
 
+/* Recursively parses one string or nested `repeat N { ... }` run element. */
 static RunItem *parse_run_item(Parser *p) {
     if (at(p, TOK_STRING)) {
         const Token *str_tok = advance(p);
@@ -587,6 +638,7 @@ static RunItem *parse_run_item(Parser *p) {
     return NULL;
 }
 
+/* Parses the program's unique `run ...` input sequence across one or more lines. */
 static bool parse_run(Parser *p, Program *prog) {
     const Token *kw = advance(p); /* 'run' */
     if (prog->has_run) {
@@ -657,7 +709,7 @@ bool parse_program(const TokenList *tokens, Program *out_prog) {
         return false;
     }
     const Token *mname = cur(&p);
-    if (!expect(&p, TOK_IDENT, "expected machine name after 'machine'")) {
+    if (!expect_ident(&p, "expected machine name after 'machine'")) {
         program_free(out_prog);
         return false;
     }

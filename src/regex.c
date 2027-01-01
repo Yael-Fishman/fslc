@@ -88,6 +88,7 @@ static bool parse_re_atom(ReParser *rp, NfaFrag *out) {
     return false;
 }
 
+/* Parses a postfix quantifier (*, +, ?) around an atom, rejecting chained quantifiers. */
 static bool parse_re_piece(ReParser *rp, NfaFrag *out) {
     NfaFrag atom;
     if (!parse_re_atom(rp, &atom)) {
@@ -156,6 +157,7 @@ static bool parse_re_branch(ReParser *rp, NfaFrag *out) {
     return true;
 }
 
+/* Parses '|' alternation branches into parallel epsilon split/join fragments. */
 static bool parse_re_alt(ReParser *rp, NfaFrag *out) {
     NfaFrag left;
     if (!parse_re_branch(rp, &left)) {
@@ -179,6 +181,7 @@ static bool parse_re_alt(ReParser *rp, NfaFrag *out) {
     return true;
 }
 
+/* Entry point: parses `pattern` into a single-entry, single-exit Thompson NFA. */
 bool regex_compile_nfa(const char *pattern, int line, RegexNfa *out_nfa) {
     memset(out_nfa, 0, sizeof(*out_nfa));
     out_nfa->line = line;
@@ -206,6 +209,7 @@ void regex_nfa_free(RegexNfa *nfa) {
     memset(nfa, 0, sizeof(*nfa));
 }
 
+/* Returns true if `pattern` obeys the FSL regex sub-grammar, without retaining an NFA. */
 bool regex_validate(const char *pattern, int line) {
     RegexNfa nfa;
     if (!regex_compile_nfa(pattern, line, &nfa)) {
@@ -215,6 +219,7 @@ bool regex_validate(const char *pattern, int line) {
     return true;
 }
 
+/* Marks every literal lowercase letter appearing in `pattern` (ignoring `.`). */
 void regex_collect_letters(const char *pattern, bool used[26]) {
     for (const char *p = pattern; *p != '\0'; p++) {
         if (*p >= 'a' && *p <= 'z') {
@@ -257,6 +262,7 @@ static void epsilon_closure(const RegexNfa *nfa, uint64_t *bits, int *stack) {
     }
 }
 
+/* Linearly searches discovered DFA bitsets for an existing subset state. */
 static int find_dfa_state(const uint64_t *sets, size_t count, size_t nwords,
                           const uint64_t *target) {
     for (size_t i = 0; i < count; i++) {
@@ -267,6 +273,7 @@ static int find_dfa_state(const uint64_t *sets, size_t count, size_t nwords,
     return -1;
 }
 
+/* Appends a new subset bitset state to `dfa` and records whether it accepts. */
 static int add_dfa_state(RegexDfa *dfa, uint64_t **sets, size_t nwords,
                          const uint64_t *new_set, int accept_state) {
     if (dfa->state_count == dfa->state_capacity) {

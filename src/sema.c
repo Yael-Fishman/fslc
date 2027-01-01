@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Returns the register index for `name`, or -1 if undeclared. */
 static int find_reg(const Program *prog, const char *name) {
     for (size_t i = 0; i < prog->reg_count; i++) {
         if (strcmp(prog->regs[i].name, name) == 0) {
@@ -18,6 +19,7 @@ static int find_reg(const Program *prog, const char *name) {
     return -1;
 }
 
+/* Returns the variant index of `name` inside enum register `r`, or -1 if absent. */
 static int find_enum_variant(const RegDecl *r, const char *name) {
     for (size_t i = 0; i < r->enum_count; i++) {
         if (strcmp(r->enum_vals[i], name) == 0) {
@@ -27,6 +29,7 @@ static int find_enum_variant(const RegDecl *r, const char *name) {
     return -1;
 }
 
+/* Maps a declared register kind to its expression ValueType. */
 static ValueType reg_value_type(const RegDecl *r) {
     switch (r->kind) {
         case REG_BOOL:
@@ -44,6 +47,102 @@ static bool check_expr_ctx(const Program *prog, Expr *e, int expected_enum_reg);
 
 static bool check_expr(const Program *prog, Expr *e) {
     return check_expr_ctx(prog, e, -1);
+}
+
+/* Validates unary '!' (boolean) and '-' (integer) expressions. */
+static bool check_unary_expr(const Program *prog, Expr *e) {
+    if (!check_expr(prog, e->as.unary.operand)) {
+        return false;
+    }
+    e->enum_reg_idx = -1;
+    if (e->as.unary.op == TOK_MINUS) {
+        if (e->as.unary.operand->inferred_type != VAL_INT) {
+            fsl_error(e->line, "unary '-' requires an integer operand");
+            return false;
+        }
+        e->inferred_type = VAL_INT;
+        return true;
+    }
+    if (e->as.unary.op == TOK_NOT) {
+        if (e->as.unary.operand->inferred_type != VAL_BOOL) {
+            fsl_error(e->line, "operator '!' requires a boolean operand");
+            return false;
+        }
+        e->inferred_type = VAL_BOOL;
+        return true;
+    }
+    return false;
+}
+
+/* Validates binary expressions, resolving enum variants from `==`/`!=` context. */
+static bool check_binary_expr(const Program *prog, Expr *e) {
+    Expr *lhs = e->as.binary.left;
+    Expr *rhs = e->as.binary.right;
+    TokenType op = e->as.binary.op;
+
+    /* Peek both operands for an enum register so `door == open` and `open == door` both resolve. */
+    if (op == TOK_EQ || op == TOK_NEQ) {
+        int lhs_ctx = -1;
+        int rhs_ctx = -1;
+        if (lhs->kind == EXPR_VAR) {
+            int r_idx = find_reg(prog, lhs->as.var.name);
+            if (r_idx >= 0 && prog->regs[r_idx].kind == REG_ENUM) {
+                rhs_ctx = r_idx;
+            }
+        }
+        if (rhs_ctx < 0 && rhs->kind == EXPR_VAR) {
+            int r_idx = find_reg(prog, rhs->as.var.name);
+            if (r_idx >= 0 && prog->regs[r_idx].kind == REG_ENUM) {
+                lhs_ctx = r_idx;
+            }
+        }
+        if (!check_expr_ctx(prog, lhs, lhs_ctx) || !check_expr_ctx(prog, rhs, rhs_ctx)) {
+            return false;
+        }
+        if (lhs->inferred_type != rhs->inferred_type ||
+            (lhs->inferred_type == VAL_ENUM && lhs->enum_reg_idx != rhs->enum_reg_idx)) {
+            fsl_error(e->line, "equality operands must have matching types");
+            return false;
+        }
+        e->inferred_type = VAL_BOOL;
+        e->enum_reg_idx = -1;
+        return true;
+    }
+
+    if (!check_expr(prog, lhs) || !check_expr(prog, rhs)) {
+        return false;
+    }
+    e->enum_reg_idx = -1;
+    switch (op) {
+        case TOK_PLUS:
+        case TOK_MINUS:
+            if (lhs->inferred_type != VAL_INT || rhs->inferred_type != VAL_INT) {
+                fsl_error(e->line, "arithmetic operator requires integer operands");
+                return false;
+            }
+            e->inferred_type = VAL_INT;
+            return true;
+        case TOK_LT:
+        case TOK_LE:
+        case TOK_GT:
+        case TOK_GE:
+            if (lhs->inferred_type != VAL_INT || rhs->inferred_type != VAL_INT) {
+                fsl_error(e->line, "comparison operator requires integer operands");
+                return false;
+            }
+            e->inferred_type = VAL_BOOL;
+            return true;
+        case TOK_AND:
+        case TOK_OR:
+            if (lhs->inferred_type != VAL_BOOL || rhs->inferred_type != VAL_BOOL) {
+                fsl_error(e->line, "logical operator requires boolean operands");
+                return false;
+            }
+            e->inferred_type = VAL_BOOL;
+            return true;
+        default:
+            return false;
+    }
 }
 
 /*
@@ -88,98 +187,9 @@ static bool check_expr_ctx(const Program *prog, Expr *e, int expected_enum_reg) 
             return false;
         }
         case EXPR_UNARY:
-            if (!check_expr(prog, e->as.unary.operand)) {
-                return false;
-            }
-            e->enum_reg_idx = -1;
-            if (e->as.unary.op == TOK_MINUS) {
-                if (e->as.unary.operand->inferred_type != VAL_INT) {
-                    fsl_error(e->line, "unary '-' requires an integer operand");
-                    return false;
-                }
-                e->inferred_type = VAL_INT;
-                return true;
-            }
-            if (e->as.unary.op == TOK_NOT) {
-                if (e->as.unary.operand->inferred_type != VAL_BOOL) {
-                    fsl_error(e->line, "operator '!' requires a boolean operand");
-                    return false;
-                }
-                e->inferred_type = VAL_BOOL;
-                return true;
-            }
-            return false;
-        case EXPR_BINARY: {
-            Expr *lhs = e->as.binary.left;
-            Expr *rhs = e->as.binary.right;
-            TokenType op = e->as.binary.op;
-
-            /* Peek both operands for an enum register so `door == open` and `open == door` both resolve. */
-            if (op == TOK_EQ || op == TOK_NEQ) {
-                int lhs_ctx = -1;
-                int rhs_ctx = -1;
-                if (lhs->kind == EXPR_VAR) {
-                    int r_idx = find_reg(prog, lhs->as.var.name);
-                    if (r_idx >= 0 && prog->regs[r_idx].kind == REG_ENUM) {
-                        rhs_ctx = r_idx;
-                    }
-                }
-                if (rhs_ctx < 0 && rhs->kind == EXPR_VAR) {
-                    int r_idx = find_reg(prog, rhs->as.var.name);
-                    if (r_idx >= 0 && prog->regs[r_idx].kind == REG_ENUM) {
-                        lhs_ctx = r_idx;
-                    }
-                }
-                if (!check_expr_ctx(prog, lhs, lhs_ctx) ||
-                    !check_expr_ctx(prog, rhs, rhs_ctx)) {
-                    return false;
-                }
-                if (lhs->inferred_type != rhs->inferred_type ||
-                    (lhs->inferred_type == VAL_ENUM &&
-                     lhs->enum_reg_idx != rhs->enum_reg_idx)) {
-                    fsl_error(e->line, "equality operands must have matching types");
-                    return false;
-                }
-                e->inferred_type = VAL_BOOL;
-                e->enum_reg_idx = -1;
-                return true;
-            }
-
-            if (!check_expr(prog, lhs) || !check_expr(prog, rhs)) {
-                return false;
-            }
-            e->enum_reg_idx = -1;
-            switch (op) {
-                case TOK_PLUS:
-                case TOK_MINUS:
-                    if (lhs->inferred_type != VAL_INT || rhs->inferred_type != VAL_INT) {
-                        fsl_error(e->line, "arithmetic operator requires integer operands");
-                        return false;
-                    }
-                    e->inferred_type = VAL_INT;
-                    return true;
-                case TOK_LT:
-                case TOK_LE:
-                case TOK_GT:
-                case TOK_GE:
-                    if (lhs->inferred_type != VAL_INT || rhs->inferred_type != VAL_INT) {
-                        fsl_error(e->line, "comparison operator requires integer operands");
-                        return false;
-                    }
-                    e->inferred_type = VAL_BOOL;
-                    return true;
-                case TOK_AND:
-                case TOK_OR:
-                    if (lhs->inferred_type != VAL_BOOL || rhs->inferred_type != VAL_BOOL) {
-                        fsl_error(e->line, "logical operator requires boolean operands");
-                        return false;
-                    }
-                    e->inferred_type = VAL_BOOL;
-                    return true;
-                default:
-                    return false;
-            }
-        }
+            return check_unary_expr(prog, e);
+        case EXPR_BINARY:
+            return check_binary_expr(prog, e);
     }
     return false;
 }
@@ -338,6 +348,7 @@ static bool check_reg_decl(Program *prog, size_t idx) {
     return true;
 }
 
+/* Entry point: validates all declarations, handlers, run items, and assertions. */
 bool analyze_program(Program *prog) {
     /* 1. Validate register declarations and detect duplicates. */
     for (size_t i = 0; i < prog->reg_count; i++) {

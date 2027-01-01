@@ -9,6 +9,7 @@
 
 #define FSM_MAX_TRANSITIONS 100
 
+/* Single reachable BFS configuration (visible register values + match DFA progress). */
 typedef struct {
     int64_t *reg_vals; /* Array of length prog->reg_count */
     int *dfa_states;   /* Current DFA state per match register (len prog->match_count) */
@@ -16,6 +17,7 @@ typedef struct {
     char parent_char;  /* '\0' for state 0 */
 } MachineState;
 
+/* Complete compiled finite state machine ready for simulation and emission. */
 typedef struct {
     char alphabet[26];
     size_t letter_count;
